@@ -42,3 +42,6 @@ Chunk time ratio = mean chunk clocks inside the loop's global timer windows / me
 Pairs (iterations, sleep ns): (1, 0) single; (50, 100000); (500, 10000); (5000, 1000); (150000, 0). The measured period (window / iterations) is reported, not the nominal one.
 Stage 0 of every pair runs first, with victims: it is also the control for the loop without TTUCCTL.
 The kernel traces no ray, so the hit and miss comparison of a variant does not apply to it; instead the stored input registers are checked, the loop counter must read 0, and after each rate the session build is run on a hit and a miss ray and compared with the first reference.
+
+## Probe fix (2026-12-02, after the first T5 run), predictions and rules unchanged
+The victim's timed probe did not wait for its load. lat timed the previous load of its chain (meaningful); the l1 and dram probes measured nothing, so the T4 hit fractions for them were invalid. An instruction now consumes the loaded value before the second clock read. T5 (full sequence, stage 0 first) and T4 are run again; first run raw files are kept.

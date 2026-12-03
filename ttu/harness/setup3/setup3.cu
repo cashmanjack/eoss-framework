@@ -189,12 +189,12 @@ extern "C" __global__ void victim_k(unsigned target, int type, const uint4 *buf,
         if (threadIdx.x == 0) { g0 = gtimer_(); asm volatile("mov.u64 %0, %%clock64;" : "=l"(c0)); }
         __syncthreads();
         if (type == 0) {
-            if (threadIdx.x == 0) for (int k = 0; k < 256; ++k) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); asm volatile("ld.global.ca.u32 %0, [%1];" : "=r"(p) : "l"(ring + p) : "memory"); asm volatile("" :: "r"(p)); asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
+            if (threadIdx.x == 0) for (int k = 0; k < 256; ++k) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); asm volatile("ld.global.ca.u32 %0, [%1];" : "=r"(p) : "l"(ring + p) : "memory"); { unsigned q; asm volatile("add.u32 %0, %1, 1;" : "=r"(q) : "r"(p)); acc.x += q; /* waits for the load */ } asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
         } else {
             for (int sw = 0; sw < (type == 1 ? 16 : 4); ++sw) {
                 if (type == 1) { for (int k = 0; k < 8; ++k) { const uint4 v = __ldca(buf + ((threadIdx.x + 256 * k) & 2047)); acc.x += v.x; acc.y ^= v.y; acc.z += v.z; acc.w ^= v.w; } }
                 else for (int k = 0; k < 16; ++k) { const uint4 v = buf[pos]; pos += blockDim.x; if (pos >= nbuf) pos -= nbuf; acc.x += v.x; acc.y ^= v.y; acc.z += v.z; acc.w ^= v.w; }
-                if (threadIdx.x == 0) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); asm volatile("ld.global.ca.u32 %0, [%1];" : "=r"(p) : "l"(ring + p) : "memory"); asm volatile("" :: "r"(p)); asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
+                if (threadIdx.x == 0) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); asm volatile("ld.global.ca.u32 %0, [%1];" : "=r"(p) : "l"(ring + p) : "memory"); { unsigned q; asm volatile("add.u32 %0, %1, 1;" : "=r"(q) : "r"(p)); acc.x += q; /* waits for the load */ } asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
             }
         }
         __syncthreads();
