@@ -45,3 +45,18 @@ The kernel traces no ray, so the hit and miss comparison of a variant does not a
 
 ## Probe fix (2026-12-02, after the first T5 run), predictions and rules unchanged
 The victim's timed probe did not wait for its load. lat timed the previous load of its chain (meaningful); the l1 and dram probes measured nothing, so the T4 hit fractions for them were invalid. An instruction now consumes the loaded value before the second clock read. T5 (full sequence, stage 0 first) and T4 are run again; first run raw files are kept.
+
+## T7. Different work on the two SMs: box heavy against triangle heavy (own encoder group, identical miss rays)
+Scenes, checked by CPU replay of the OptiX built tree (no TTU): ring:N (new host scene, tiny triangles on a spiral around the ray) has 131 nodes and 0 triangles at N 2,048 and 213 and 0 at 4,096; par:N:s has 256 triangles and 9 nodes at N 256 and 512 and 13 at 512. Custom primitives are not needed and not used.
+Calibration (procedure fixed now): solo span at 20 warps for ring:1024/2048/4096 and par:128/256/512 on SM 0; the ring and par scene with the closest spans are the pair B and T (the next closest pair is also run).
+Arms, 20 warps per SM, 3 repetitions: solo B, solo T; pairs BB, TT, BT and TB on siblings (SM 0, 1) and on another TPC (SM 0, 2). Aggregate = solo / paired span summed over the two SMs.
+Predictions (low confidence): other TPC aggregate at least 1.85 in every arm. Sibling: BB 1.0 to 1.3, TT 1.0 to 1.3, BT and TB 1.2 to 1.8 (box and triangle testers able to work at the same time).
+Rule (global timer overlap at least 0.8): "separate box and triangle capacity" if the sibling mixed aggregate (mean of BT and TB) is at least 0.25 above the higher of BB and TT. "No complementarity shown" if it is within 0.15 of their mean. Between those: not decided.
+What it can say: complementarity argues for two capacities behind one TPC, which a single shared L1 feed would not give unless the two kinds use very different amounts of it. No complementarity does not tell the engine from the feed.
+
+## T8. Sibling ratio at several L1 sizes (own encoder group)
+Settings of ttu_one, L1 size measured with the plain chase under the same attributes: carveout 100 (about 16 KB), carveout 50 (about 48 KB), default (about 80 KB), 1 KB shared memory reserved (about 112 to 128 KB). The attribute is a hint; that ttu_one gets the same split is assumed, and checked indirectly by the warm saving below.
+Per setting: sibling (0, 1) and other TPC (0, 2) aggregate against solo with 20 warps, for par:256:s (17 KB), par:1024:s (68 KB), ring:2048 (about 17 KB of nodes fetched); 3 repetitions. Manipulation check: saved fraction of SM 0 after its sibling traced the same BVH (T3a form), par:256:s and par:1024:s.
+Predictions: sibling aggregate at most 1.35 at every setting and scene and varying by less than 0.2 across settings; other TPC at least 1.85; the warm saving for 68 KB falls to at most 0.45 at the 16 KB setting (0.62 at default).
+Rule: "the sibling limit depends on L1 capacity" if for some scene the sibling aggregate differs by 0.2 or more between settings while the other TPC stays at least 1.85. If the warm saving does not move either, the settings may not have reached the traversal and nothing is concluded. This varies L1 capacity only, not L1 port bandwidth, so a flat result does not rule out a shared feed.
+Both: every build variant and every setting gets the hit ray and miss ray comparison against the plain own encoder build first; stop at any difference, fault or hang.

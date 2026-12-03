@@ -92,6 +92,7 @@ int main(int argc, char **argv)
     // SMEM_BYTES (ca mode): dynamic shared memory reserved by the launch (unused), which shrinks L1 (Memory_1 carveout)
     const int smem = argc > 4 ? atoi(argv[4]) : 0;
     if (smem) CK(cudaFuncSetAttribute(chase<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
+    if (argc > 5) CK(cudaFuncSetAttribute(chase<false>, cudaFuncAttributePreferredSharedMemoryCarveout, atoi(argv[5])));   // optional [CARVEOUT_PERCENT]
     const size_t kb = strtoull(argv[1], 0, 10); const char *mode = argv[2];
     const size_t words = kb * 1024 / 4, lines = words / 32;
     if (lines < 2 || kb > 4u << 20) { fprintf(stderr, "bad size\n"); return 2; }

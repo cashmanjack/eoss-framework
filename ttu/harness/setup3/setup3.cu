@@ -379,6 +379,12 @@ static std::vector<std::vector<Tri>> make_scene(const std::string &s)
         for (int k = 0; k < L; ++k) for (Tri t : g) { t.a.z = t.b.z = t.c.z = dz * k; v.push_back(t); }
         return {v};
     }
+    if (s.rfind("ring:", 0) == 0) {   // box heavy (TPC sharing study): N tiny triangles on a spiral of radius 0.5 around a +z ray at x = y = 0, P per turn, DZ apart along z: node boxes hold the ray, leaf boxes do not (checked by CPU replay, never assumed)
+        int n = 0, P = 36; float dz = 0.2f;
+        if (sscanf(s.c_str() + 5, "%d:%d:%f", &n, &P, &dz) < 1 || n < 1 || n > (1 << 20) || P < 3 || !(dz > 0.f)) { fprintf(stderr, "ring:N[:P[:DZ]]\n"); exit(2); }
+        std::vector<Tri> v; for (int k = 0; k < n; ++k) { const float a = 6.2831853f * (k % P) / P, x = 0.5f * cosf(a), y = 0.5f * sinf(a), z = dz * k, e = 0.002f; v.push_back({{x - e, y - e, z}, {x + e, y - e, z}, {x, y + e, z}}); }
+        return {v};
+    }
     if (s.rfind("stack:", 0) == 0) {
         const int L = atoi(s.c_str() + 6);
         if (L < 1 || L > 4096) { fprintf(stderr, "stack:L with 1 <= L <= 4096\n"); exit(2); }
@@ -421,7 +427,7 @@ int main(int argc, char **argv)
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
-    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
+    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -443,6 +449,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--energy") && a + 1 < argc) energy_s = atof(argv[++a]);   // after the checked launches: run the same launch (and flush) back to back for S seconds, NVML total energy before and after, clocks, launch count (stdout line ENERGY)
         else if (!strcmp(argv[a], "--passes") && a + 1 < argc) passes = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--smem") && a + 1 < argc) smem = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--carve") && a + 1 < argc) tcarve = atoi(argv[++a]);   // TPC sharing study: preferred shared memory carveout (percent) of ttu_one
         else if (!strcmp(argv[a], "--optix-repeat") && a + 1 < argc) optix_repeat = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--optix-clk")) oclk = 1;   // HG_1 (hg1_dev.cu PTX): the timed OptiX launches (--optix-repeat) run with params.oclk = 1 (no instance node read) and the raygen probes ta, tb, tc, td of every launch index go to the JSON ("optix_clk"); --flush MB flushes L2 before each
         else if (!strcmp(argv[a], "--optix-nrep") && a + 1 < argc) onrep = atoi(argv[++a]);   // HG_1b (hg1b_dev.cu PTX): traces per raygen (1..3)
@@ -1083,6 +1090,7 @@ int main(int argc, char **argv)
         if (quick) CK(cudaMemset(dout, 0x77, out.size() * 4)); else CK(cudaMemcpy(dout, out.data(), out.size() * 4, cudaMemcpyHostToDevice));
         if (fn) { flush_read<<<NSM * 8, 256>>>(fbuf, fn, sink); CK(cudaGetLastError()); }
         if (tlbpages) { tlb_touch<<<NSM, 256>>>(tbig, tlbpages, sink); CK(cudaGetLastError()); }
+        if (tcarve >= 0 && it == 0) CK(cudaFuncSetAttribute(ttu_one, cudaFuncAttributePreferredSharedMemoryCarveout, tcarve));
         if (smem && it == 0) CK(cudaFuncSetAttribute(ttu_one, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
         if (sib_sm >= 0) {   // reset the flags, start the plain block on the target SM, wait until it is resident (it then spins on flag1), then launch the TTU warp
             CK(cudaMemset(sib_flags, 0, 4096)); CK(cudaDeviceSynchronize());
