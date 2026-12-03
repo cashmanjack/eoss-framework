@@ -47,7 +47,7 @@ def encode_node(flags, exps, org, ptr_rec, slot_in_parent, parent_rel, child_rel
     return b
 
 
-def compile_tree(root):
+def compile_tree(root, slot_override=None):
     """-> (node bytes list, records [(label, 0)]). Internal children of a node are contiguous, in slot order; records consecutive in slot order."""
     order, info = [root], [dict(parent=None, slot=15)]
     first = []
@@ -74,7 +74,7 @@ def compile_tree(root):
                 slots.append(bytes(q + [0, 0x40 | len(k.labels)]))
                 recs += k.labels
         par = info[i]['parent']
-        nodes.append(encode_node(0, (EXP,) * 3, ORG, base if base < sum_records(root) else 0, info[i]['slot'], 0 if par is None else par - i,
+        nodes.append(encode_node(0, (EXP,) * 3, ORG, base if base < sum_records(root) else 0, (slot_override or {}).get(i, info[i]['slot']), 0 if par is None else par - i,
                                  0x7fffffff if first[i] is None else first[i] - i, slots))
     assert sorted(recs) == list(range(len(recs))), 'labels must be 0..n-1, each once'
     return nodes, recs
@@ -84,15 +84,15 @@ def sum_records(n):
     return sum(sum_records(k) if isinstance(k, Node) else len(k.labels) for k in n.kids if k is not None)
 
 
-def patch_file(root, root_off, rec_off):
-    nodes, recs = compile_tree(root)
+def patch_file(root, root_off, rec_off, slot_override=None):
+    nodes, recs = compile_tree(root, slot_override)
     return struct.pack('<5I', MAGIC, root_off, rec_off, len(nodes), len(recs)) + b''.join(nodes) + b''.join(struct.pack('<II', r, 0) for r in recs)
 
 
-def check_wellformed(d, root, contain=True):
+def check_wellformed(d, root, contain=True, slot_override=None):
     """On a GAS read back from the device: walk it, check containment, single use, and that it equals the intended tree."""
     W = gas.walk(d)
-    nodes, recs = compile_tree(root)
+    nodes, recs = compile_tree(root, slot_override)
     assert len(W) == len(nodes)
     me, rt = struct.unpack_from('<Q', d, 0xd0)[0], struct.unpack_from('<I', d, 0xa0)[0]
     roff = struct.unpack_from('<Q', d, 0x20)[0]
