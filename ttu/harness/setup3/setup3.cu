@@ -426,6 +426,7 @@ int main(int argc, char **argv)
     const bool random_fill = !strcmp(argv[4], "random");
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
+    const char *gas_patch = nullptr; int cands = 0;   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
@@ -435,6 +436,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--sm120")) sm120 = true;   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
+        else if (!strcmp(argv[a], "--gas-patch") && a + 1 < argc) gas_patch = argv[++a];
+        else if (!strcmp(argv[a], "--cands") && a + 1 < argc) cands = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--imat") && a + 1 < argc) imat = argv[++a];   // --ias (Xform_1): instance object to world transform: id (default) | rz37 | rz90s2 | rx37 | snu
         else if (!strcmp(argv[a], "--imask") && a + 1 < argc) imask = (unsigned)strtoul(argv[++a], nullptr, 0);   // --ias: instance visibility mask (default 255; Mask_1)
         else if (!strcmp(argv[a], "--thrash")) thrash = true;
@@ -546,6 +549,24 @@ int main(int argc, char **argv)
         bi2.triangleArray.vertexBuffers = &dv; bi2.triangleArray.flags = &gflags; bi2.triangleArray.numSbtRecords = 1;
         OptixAccelBufferSizes bs2{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi2, 1, &bs2)); CUdeviceptr tmp2; CK(cudaMalloc((void **)&tmp2, bs2.tempSizeInBytes)); CK(cudaMalloc((void **)&gas2, bs2.outputSizeInBytes));
         OX(optixAccelBuild(ctx, 0, &ao, &bi2, 1, tmp2, bs2.tempSizeInBytes, gas2, bs2.outputSizeInBytes, &h2, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp2));
+    }
+    if (gas_patch) {   // Trav_sem: before the dump and before the OptiX reference launch, so OptiX traverses the same edited tree. File: u32 magic, root_off, rec_off, nnodes, nrec; nodes (128 B each, +0x10 holds a record index in bits 0..43); records (8 B)
+        if (!aabb || ias || s2) { fprintf(stderr, "--gas-patch: --aabb only\n"); return 2; }
+        const std::string f = read_file(gas_patch); unsigned hd[5];
+        if (f.size() < sizeof hd) { fprintf(stderr, "--gas-patch: short file\n"); return 2; }
+        memcpy(hd, f.data(), sizeof hd); const unsigned root_off = hd[1], rec_off = hd[2], nn = hd[3], nr = hd[4];
+        unsigned long long groot = 0; unsigned grec = 0, gnprim = 0;
+        CK(cudaMemcpy(&groot, (void *)(gas + 0x20), 8, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&grec, (void *)(gas + 0xa0), 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&gnprim, (void *)(gas + 0x74), 4, cudaMemcpyDeviceToHost));
+        if (hd[0] != 0x31565254u || f.size() != sizeof hd + 128ull * nn + 8ull * nr || root_off != groot || rec_off != grec || !nn || !nr || nr > gnprim || root_off + 128ull * nn > bs.outputSizeInBytes || rec_off + 8ull * nr > root_off) {
+            fprintf(stderr, "--gas-patch: file does not fit this GAS (root 0x%llx rec 0x%x prims %u size %zu)\n", groot, grec, gnprim, (size_t)bs.outputSizeInBytes); return 2; }
+        std::vector<unsigned char> nodes(f.begin() + sizeof hd, f.begin() + sizeof hd + 128ull * nn);
+        for (unsigned k = 0; k < nn; ++k) { unsigned long long q; memcpy(&q, &nodes[128 * k + 0x10], 8); const unsigned long long idx = q & ((1ULL << 44) - 1);
+            if (idx >= nr) { fprintf(stderr, "--gas-patch: record index out of range\n"); return 2; }
+            q = (q & ~((1ULL << 44) - 1)) | ((((unsigned long long)gas + rec_off) >> 3) + idx); memcpy(&nodes[128 * k + 0x10], &q, 8); }
+        CK(cudaMemcpy((void *)(gas + root_off), nodes.data(), nodes.size(), cudaMemcpyHostToDevice));
+        CK(cudaMemcpy((void *)(gas + rec_off), f.data() + sizeof hd + 128ull * nn, 8ull * nr, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy((void *)(gas + 0x58), &nn, 4, cudaMemcpyHostToDevice));
+        printf("gas patched: %u nodes, %u records\n", nn, nr);
     }
     if (dump) {
         std::vector<char> b(bs.outputSizeInBytes);
@@ -1236,7 +1257,40 @@ int main(int argc, char **argv)
     // ---- resume: follow up queries per lane, built the way OptiX's traversal loop builds them ----
     // OptiX (fnaddr-0xd430) sets tmax = |R45| (best t), then loops to fnaddr-0x10000, which stores
     // 0x180 = {R56:R57, R58:R59} and 0x190 = {R60:R61, R70:R71} from the previous TTULD 0x3C0 / 0x3D0.
-    if (resume > 0 && e == cudaSuccess && blocks == 1) {
+    // ---- Trav_sem: R full traversals of the same rays; every answer of every lane is logged raw. Next query built exactly as the resume block below builds it for custom primitives (tmax unchanged) ----
+    if (cands > 0 && e == cudaSuccess) {
+        if (!aabb || blocks != 1 || warps != 1 || resume <= 0 || outer != 1 || slim || !sched.empty()) { fprintf(stderr, "--cands R: --aabb --resume K, one warp, one block\n"); return 2; }
+        const int W[] = {3, 32, 33, 44, 45, 56, 57, 58, 59, 60, 61, 70, 71};
+        fprintf(jf, ",\n \"cand_words\": [3,32,33,44,45,56,57,58,59,60,61,70,71], \"cands\": [");
+        for (int rr = 0; rr < cands && e == cudaSuccess; ++rr) {
+            std::vector<unsigned> cur = in, o(out.size()), fill(out.size(), 0x77777777u);
+            std::vector<int> done(LANES, 0); std::vector<std::vector<unsigned>> log(LANES);
+            for (int round = 0; round <= resume && e == cudaSuccess; ++round) {
+                bool any = false; for (unsigned i = 0; i < LANES; ++i) any |= !done[i];
+                if (!any) break;
+                CK(cudaMemcpy(din, cur.data(), cur.size() * 4, cudaMemcpyHostToDevice));
+                CK(cudaMemcpy(dout, fill.data(), fill.size() * 4, cudaMemcpyHostToDevice));
+                ttu_one<<<1, LANES>>>(din, dout);
+                e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize();
+                if (e != cudaSuccess) break;
+                CK(cudaMemcpy(o.data(), dout, o.size() * 4, cudaMemcpyDeviceToHost));
+                for (unsigned i = 0; i < LANES; ++i) {
+                    unsigned *R = &cur[i * N]; const unsigned *Q = &o[i * N];
+                    if (done[i]) continue;
+                    for (int k : W) log[i].push_back(Q[k]);
+                    done[i] = (Q[56] | Q[57] | Q[58] | Q[59] | Q[60] | Q[61] | Q[70] | Q[71]) == 0;
+                    if (done[i]) { R[17] = R[31] = 0u; continue; }
+                    R[70] = Q[56]; R[71] = Q[57]; R[32] = Q[58]; R[33] = Q[59]; R[44] = Q[60]; R[45] = Q[61]; R[2] = Q[70]; R[3] = Q[71];
+                }
+            }
+            fprintf(jf, "%s{\"finished\": %d, \"lanes\": [", rr ? ",\n  " : "", (int)std::count(done.begin(), done.end(), 1));
+            for (unsigned i = 0; i < LANES; ++i) { fprintf(jf, "%s[", i ? "," : ""); for (size_t k = 0; k < log[i].size(); ++k) fprintf(jf, "%s%u", k ? "," : "", log[i][k]); fprintf(jf, "]"); }
+            fprintf(jf, "]}");
+        }
+        fprintf(jf, "], \"cands_status\": \"%s\"", cudaGetErrorString(e));
+        printf("cands: %s, %d traversal(s)\n", cudaGetErrorString(e), cands);
+    }
+    if (resume > 0 && !cands && e == cudaSuccess && blocks == 1) {
         auto pend = [](const unsigned *R) { return (R[56] | R[57] | R[58] | R[59] | R[60] | R[61] | R[70] | R[71]) != 0; };
         auto absf = [](unsigned u) { u &= 0x7fffffffu; float f; memcpy(&f, &u, 4); return f; };
         std::vector<unsigned> cur = in, prev = out;
