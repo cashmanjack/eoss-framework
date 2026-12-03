@@ -22,3 +22,10 @@ Rule: SM 0 "saves" from SM 1's warming if saved is at least 0.2 with the sibling
 (b) Concurrent. Both SMs trace at once, same BVH against two separately built copies of it (same shape, different addresses), sibling pair and other TPC pair, scenes par:1024:s, par:8192:s, par:16384:s (about 1 MB), 1 and 4 warps per SM. R = mean paired span with two copies / mean paired span with one shared BVH.
 Predictions: other TPC R 0.97 to 1.03; sibling R 1.0 to 1.3 at 1 warp, 0.95 to 1.15 at 4 warps (low confidence).
 Rule: constructive if sibling R at least 1.10, destructive for the shared case if R at most 0.91, otherwise no difference shown.
+
+## T4. RT's effect on non RT work (own encoder group, long miss queries on one SM)
+Victim: a persistent plain CUDA block on SM 0. lat: one thread, dependent loads in 16 KB (L1 resident). l1: 256 threads re reading one 32 KB window (L1 heavy, no DRAM). dram: 384 threads streaming 1 GB.
+RT: one block on SM 1 (sibling) or SM 2 (other TPC): par:1024:s (68 KB, node resident) with 20 warps, or par:65536:s (4 MB) with 4 warps; 30 launches.
+Chunk time in SM clocks; "with RT" = chunk entirely inside a launch's global timer window, "alone" = chunk before the first window. L1 hit fraction = probe loads under 150 clocks (a latency proxy; ncu serializes kernels and cannot count hits while both run). The RT side is also timed without the victim.
+Predictions, chunk time ratio with/alone: lat: sibling 68 KB 1.00 to 1.15, sibling 4 MB 1.0 to 1.3; l1: sibling 68 KB 1.05 to 1.4, 4 MB 1.1 to 1.6; dram: sibling 68 KB 0.97 to 1.05, 4 MB 1.0 to 1.15; other TPC 0.95 to 1.05 in every case. Hit fraction of lat and l1 stays at least 0.9 everywhere.
+Rule: RT affects the non RT kernel if its sibling ratio is at least 1.10 while the other TPC ratio is at most 1.05. Its L1 hit rate is affected if the sibling hit fraction is at least 0.05 below alone.

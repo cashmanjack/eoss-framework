@@ -173,6 +173,37 @@ extern "C" __global__ void tlb_touch(const uint4 *p, size_t pages, unsigned *sin
 // streams ordinary cached loads (ld.ca) over its own buffer PASSES times, then sets flag2 (the TTU warp waits for it before its second session). Flags: byte 0 flag1, byte 128 flag2, byte 256 ticket.
 struct SibStat { volatile unsigned ready, sm, timedout, pad; volatile unsigned long long t0, t1, acc; volatile unsigned ready2, sm2, pad2, pad3; };   // ready2, sm2: the second fence block (q21 mode 6 / SIB_SM2)
 __device__ static unsigned long long gtimer_() { unsigned long long t; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t)); return t; }
+// ---- TPC sharing study T4 (--victim SM:TYPE): a persistent plain CUDA block on SM `target` that runs fixed chunks until the host sets *stop, beside the ttu_one launches.
+//   TYPE 0 lat: one thread, dependent loads over a 16 KB ring (every load timed). 1 l1: 256 threads re read one 32 KB window (L1 heavy, no DRAM). 2 dram: 384 threads stream a 1 GB buffer.
+//   Sample per chunk: [0] gtimer start, [1] gtimer end, [2] SM clocks of the chunk, [3] probe loads under 150 clocks (L1 hits), [4] probe loads. Thread 0 times the probes (l1: one dependent ring load per sweep, in the window).
+extern "C" __global__ void victim_k(unsigned target, int type, const uint4 *buf, size_t nbuf, const unsigned *ring, volatile int *stop, unsigned long long *samp, unsigned maxs, unsigned *smout)
+{
+    __shared__ int go, quit;
+    if (threadIdx.x == 0) { go = smid_() == target && atomicAdd(&smout[1], 1u) == 0; quit = 0; if (go) smout[0] = smid_(); }
+    __syncthreads(); if (!go) return;
+    uint4 acc = make_uint4(0, 0, 0, 0); unsigned p = 0; size_t pos = (size_t)threadIdx.x;
+    const unsigned long long born = gtimer_();
+    for (unsigned s = 0; s < maxs; ++s) {
+        __syncthreads();
+        unsigned long long g0 = 0, c0 = 0, hits = 0, probes = 0;
+        if (threadIdx.x == 0) { g0 = gtimer_(); asm volatile("mov.u64 %0, %%clock64;" : "=l"(c0)); }
+        __syncthreads();
+        if (type == 0) {
+            if (threadIdx.x == 0) for (int k = 0; k < 2048; ++k) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); p = ((const volatile unsigned *)ring)[p]; asm volatile("" :: "r"(p)); asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
+        } else {
+            for (int sw = 0; sw < (type == 1 ? 16 : 4); ++sw) {
+                if (type == 1) { for (int k = 0; k < 8; ++k) { const uint4 v = __ldca(buf + ((threadIdx.x + 256 * k) & 2047)); acc.x += v.x; acc.y ^= v.y; acc.z += v.z; acc.w ^= v.w; } }
+                else for (int k = 0; k < 16; ++k) { const uint4 v = buf[pos]; pos += blockDim.x; if (pos >= nbuf) pos -= nbuf; acc.x += v.x; acc.y ^= v.y; acc.z += v.z; acc.w ^= v.w; }
+                if (threadIdx.x == 0) { unsigned long long a, b; asm volatile("mov.u64 %0, %%clock64;" : "=l"(a)); p = ((const volatile unsigned *)ring)[p]; asm volatile("" :: "r"(p)); asm volatile("mov.u64 %0, %%clock64;" : "=l"(b)); hits += b - a < 150; ++probes; }
+            }
+        }
+        __syncthreads();
+        if (threadIdx.x == 0) { unsigned long long c1; asm volatile("mov.u64 %0, %%clock64;" : "=l"(c1)); unsigned long long *o = samp + 5 * (size_t)s; o[0] = g0; o[1] = gtimer_(); o[2] = c1 - c0; o[3] = hits; o[4] = probes; smout[2] = s + 1; quit = *stop || o[1] - born > 20000000000ull; }
+        __syncthreads(); if (quit) break;
+    }
+    if (acc.x == 0x12345678u && p == 0xffffffffu) smout[3] = acc.y;
+}
+
 extern "C" __global__ void sib_thrash(unsigned target, const uint4 *buf, unsigned nvec, int passes, volatile unsigned *flags, SibStat *st, unsigned pollns)
 {
     __shared__ int go;
@@ -390,7 +421,7 @@ int main(int argc, char **argv)
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
-    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; const char *dump = nullptr;
+    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -439,6 +470,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--sms") && a + 1 < argc) { if (sscanf(argv[++a], "%u,%u", &sm_a, &sm_b) != 2) { fprintf(stderr, "--sms A,B\n"); return 2; } }
         else if (!strcmp(argv[a], "--flush") && a + 1 < argc) flush_mb = atof(argv[++a]);
         else if (!strcmp(argv[a], "--scene") && a + 1 < argc) scene = argv[++a];
+        else if (!strcmp(argv[a], "--victim") && a + 1 < argc) { if (sscanf(argv[++a], "%d:%d", &vic_sm, &vic_type) != 2 || vic_sm < 0 || vic_type < 0 || vic_type > 2) { fprintf(stderr, "--victim SM:TYPE\n"); return 2; } }
         else if (!strcmp(argv[a], "--scene2") && a + 1 < argc) scene2 = argv[++a];   // TPC sharing study: blocks on SM B (--sms, --smfilter build) trace their own GAS of this scene (a separate build, also when the name equals --scene)
         else if (!strcmp(argv[a], "--dump-gas") && a + 1 < argc) dump = argv[++a];
         else if (!strcmp(argv[a], "--resume") && a + 1 < argc) resume = atoi(argv[++a]);
@@ -1034,6 +1066,19 @@ int main(int argc, char **argv)
         printf("compute %s: resident blocks on even SMs %llu, odd SMs %llu, SMs below %d: %llu, from %d: %llu\n", compute_opt.c_str(), be, bo, NSM / 2, blo, NSM / 2, bhi);
         { const unsigned long long a0 = csample(); const double t0 = now_s(); std::this_thread::sleep_for(std::chrono::milliseconds(300)); const unsigned long long a1 = csample(); calone_it = a1 - a0; calone_s = now_s() - t0; }   // compute alone, before any ttu_one launch
     }
+    // --victim (TPC sharing study T4): launch the persistent plain block, let it run alone, then the ttu_one launches below, then 30 ms more alone
+    cudaStream_t vs = nullptr, vc = nullptr; int *vstop = nullptr; unsigned long long *vsamp = nullptr; unsigned *vsm = nullptr; const unsigned VMAX = 200000;
+    if (vic_sm >= 0) {
+        if (comp || sib_sm >= 0) { fprintf(stderr, "--victim: not with --compute or --sibling\n"); return 2; }
+        CK(cudaStreamCreateWithFlags(&vs, cudaStreamNonBlocking)); CK(cudaStreamCreateWithFlags(&vc, cudaStreamNonBlocking));
+        const size_t nbuf = vic_type == 2 ? (size_t)1 << 26 : 2048; uint4 *vbuf = nullptr; unsigned *vring = nullptr;
+        CK(cudaMalloc((void **)&vbuf, nbuf * 16)); CK(cudaMemset(vbuf, 1, nbuf * 16)); CK(cudaMalloc((void **)&vring, 16384)); CK(cudaMalloc((void **)&vstop, 4)); CK(cudaMemset(vstop, 0, 4));
+        std::vector<unsigned> ring(4096, 0); { std::vector<unsigned> ord(128); for (unsigned k = 0; k < 128; ++k) ord[k] = k; std::mt19937 g(7); std::shuffle(ord.begin() + 1, ord.end(), g); for (unsigned k = 0; k < 128; ++k) ring[ord[k] * 32] = ord[(k + 1) % 128] * 32; }   // 128 lines of 128 B, one random cycle
+        CK(cudaMemcpy(vring, ring.data(), 16384, cudaMemcpyHostToDevice));
+        CK(cudaMalloc((void **)&vsamp, (size_t)VMAX * 40)); CK(cudaMemset(vsamp, 0, (size_t)VMAX * 40)); CK(cudaMalloc((void **)&vsm, 16)); CK(cudaMemset(vsm, 0, 16)); CK(cudaDeviceSynchronize());
+        victim_k<<<NSM, vic_type == 0 ? 32 : vic_type == 1 ? 256 : 384, 0, vs>>>((unsigned)vic_sm, vic_type, vbuf, nbuf, vring, vstop, vsamp, VMAX, vsm); CK(cudaGetLastError());
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
     for (int it = 0; it < repeat && e == cudaSuccess; ++it) {
         if (quick) CK(cudaMemset(dout, 0x77, out.size() * 4)); else CK(cudaMemcpy(dout, out.data(), out.size() * 4, cudaMemcpyHostToDevice));
         if (fn) { flush_read<<<NSM * 8, 256>>>(fbuf, fn, sink); CK(cudaGetLastError()); }
@@ -1057,7 +1102,7 @@ int main(int argc, char **argv)
         ttu_one<<<blocks, LANES, smem>>>(din, dout);
         CK(cudaEventRecord(ev_b));
         e = cudaGetLastError();                     // launch errors (e.g. too many resources)
-        if (e == cudaSuccess) e = comp ? cudaEventSynchronize(ev_b) : cudaDeviceSynchronize();   // with the persistent compute kernel running, only wait for this launch
+        if (e == cudaSuccess) e = comp || vic_sm >= 0 ? cudaEventSynchronize(ev_b) : cudaDeviceSynchronize();   // with the persistent compute kernel running, only wait for this launch
         if (e != cudaSuccess) break;
         const double w_after = now_s(); const unsigned long long c_after = csample();
         float launch_ms = 0; CK(cudaEventElapsedTime(&launch_ms, ev_a, ev_b));
@@ -1131,6 +1176,18 @@ int main(int argc, char **argv)
         if (sib_sm >= 0) fprintf(jf, ", \"sib\": {\"sm\": %u, \"sm2\": %u, \"timedout\": %u, \"thrash_ns\": %llu, \"t0\": %llu, \"t1\": %llu}", sib_st->sm, sib_st->sm2, sib_st->timedout, (unsigned long long)(sib_st->t1 - sib_st->t0), (unsigned long long)sib_st->t0, (unsigned long long)sib_st->t1);
         fprintf(jf, "}");
         if (it == repeat - 1) out = std::move(o);
+        if (vic_sm >= 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (vic_sm >= 0) {   // 30 ms alone, stop, write the samples to OUT.json.victim
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const int one = 1; CK(cudaMemcpyAsync(vstop, &one, 4, cudaMemcpyHostToDevice, vc)); CK(cudaStreamSynchronize(vs));
+        unsigned info[4]; CK(cudaMemcpy(info, vsm, 16, cudaMemcpyDeviceToHost));
+        std::vector<unsigned long long> sm_(5 * (size_t)info[2]); CK(cudaMemcpy(sm_.data(), vsamp, sm_.size() * 8, cudaMemcpyDeviceToHost));
+        FILE *vf = fopen((std::string(argv[5]) + ".victim").c_str(), "wx"); if (!vf) { perror("victim file"); return 4; }
+        fprintf(vf, "{\"sm\": %u, \"blocks\": %u, \"type\": %d, \"samples\": [", info[0], info[1], vic_type);
+        for (unsigned s = 0; s < info[2]; ++s) fprintf(vf, "%s[%llu,%llu,%llu,%llu,%llu]", s ? "," : "", sm_[5 * s], sm_[5 * s + 1], sm_[5 * s + 2], sm_[5 * s + 3], sm_[5 * s + 4]);
+        fprintf(vf, "]}\n"); fclose(vf);
+        printf("victim: SM %u, %u samples\n", info[0], info[2]);
     }
     TICK("launches done");
     if (energy_s > 0 && e == cudaSuccess && !comp) {   // energy loop: same kernel, same inputs, no copies; synchronize every 20 launches (each launch is short: display watchdog)
