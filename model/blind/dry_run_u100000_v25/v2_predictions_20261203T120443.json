@@ -1,0 +1,46 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v25",
+ "ts": "20261203T120443",
+ "data": "u100000.csv",
+ "data_sha256_12": "847eacd4769b",
+ "N": 100000,
+ "ks": [
+  5,
+  50,
+  128
+ ],
+ "sm": 128,
+ "clk": 2500000000.0,
+ "model": "model v2 (model/FROZEN.md), RTNN kNN mode search time",
+ "frozen_v2_files_checked": 6,
+ "rule_sha12": "44926a0a6f14",
+ "repo_head": "9abb150",
+ "tool_sha12": "7a6464b719f4",
+ "pred": {
+  "5": {
+   "radius": 0.0311177,
+   "ms": 0.0837667,
+   "thr_ms": 0.0763667,
+   "chain_ms": 0.011868,
+   "buf_ms": 0.0074,
+   "mean_C": 24.0211
+  },
+  "50": {
+   "radius": 0.0640416,
+   "ms": 0.433155,
+   "thr_ms": 0.359155,
+   "chain_ms": 0.069552,
+   "buf_ms": 0.074,
+   "mean_C": 191.91
+  },
+  "128": {
+   "radius": 0.0899682,
+   "ms": 1.0834,
+   "thr_ms": 0.893961,
+   "chain_ms": 0.170752,
+   "buf_ms": 0.18944,
+   "mean_C": 509.42
+  }
+ }
+}
