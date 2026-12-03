@@ -7,6 +7,7 @@ Compute mode works for kernels with TTU code that we compile and run ourselves (
 
 ## What is here
 - `compute/`: the NVBit tool (`bittu.cu`, `inject_bittu.cu`, `bittu_rec.h`), the field table generated from the EoSS SM89 tables (`gen_tables.py` writes `ttu_tables.h`), a runner (`run_bittu.py`) and the timing check (`timing_fix.py`).
+- `sample/`: sampled warp timing by cloning a checked kernel with our own patcher (failed its kill test above 1 warp, see below).
 - `kill/`: the four feasibility tests (NVBit 1.8.1) with their own README (F60).
 
 ## What it does (compute mode)
@@ -40,6 +41,7 @@ Safety: run only on an idle GPU, under `timeout`, smallest launch first, as in t
 | Many warps, every warp probed (2, 4, 8, 16 warps, one block, GAS group) and the IAS group (one warp) on the RTX 6000 Ada (`validate_gpu2.py`) | counts, decode and results exact at every warp count, no fault; probe cost grows with the warps probing (1,511 / 1,526 / 2,136 / 2,737 cycles); corrected group time over the harness clock 0.94 / 1.10 / 0.75 / 1.24 at 2 / 4 / 8 / 16 warps (timing correction fails); IAS group one warp: +2.0 percent (hit), +6.0 percent (miss) | F261 |
 | Probes on one warp only, the other warps return from the probe at once (`validate_gpu3.py`, warp 0 and the last warp, 2, 4, 8, 16 warps, RTX 6000 Ada) | counts exact (32 instances, full masks, no fault); the timing correction still fails: corrected over harness 0.40 to 0.93 at 2 to 8 warps (five launch runs; 0.37 to 0.67 with one launch; the target is 1.00), and the twin window becomes unstable at 16 warps (corrected negative in two cases). The other warps still pay the stub, and their group time moves with it, so the probed warp no longer sees the overlap it has in the plain run | F266 |
 | Single probe subtraction (the first attempt) | wrong by a factor 6: a probe's register save and restore lies inside the window | F119 |
+| Sampled warp timing (`sample/clone.py`, not NVBit; one warp per block runs a clone with clock probes) | KILL TEST FAILED at 16 warps: 1 warp within 0.7 percent and launch time unchanged, but at 16 warps the sampled warp is off by up to 52 percent from the same warp of the clock build (its place in the queue changes); do not use above 1 warp (model/results_sampled.md) | F518 |
 | OptiX recorder (not NVBit; clock reads and a counter in RTNN's own programs) | costs 7 to 15 percent of kernel time (event timing; F118's 1.1 to 5 times was host timer artefact); counts valid (lane efficiency identical to 0.003 at every sampling rate), per warp trace time divergence not observable | F118, F121 |
 
 ## Limits (read before relying on it)
