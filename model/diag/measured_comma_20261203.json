@@ -1,0 +1,77 @@
+{
+ "note": "corrected RTNN times for the nine cells of F604, triton 2026-12-03, ms medians of 3; v2 values written before the runs (model/priorworks/predictions_rtnn_comma.md)",
+ "cells": [
+  {
+   "dataset": "Gowalla",
+   "K": 5,
+   "search_ms": 107.197,
+   "total_dev_ms": 151.45,
+   "sort_geom_ms": 44.297,
+   "v2_ms": 81.9
+  },
+  {
+   "dataset": "Gowalla",
+   "K": 50,
+   "search_ms": 279.073,
+   "total_dev_ms": 324.726,
+   "sort_geom_ms": 44.393,
+   "v2_ms": 265.2
+  },
+  {
+   "dataset": "Gowalla",
+   "K": 128,
+   "search_ms": 807.637,
+   "total_dev_ms": 843.415,
+   "sort_geom_ms": 35.622,
+   "v2_ms": 415.3
+  },
+  {
+   "dataset": "Glove 3D",
+   "K": 5,
+   "search_ms": 50.982,
+   "total_dev_ms": 92.285,
+   "sort_geom_ms": 41.46,
+   "v2_ms": 32.4
+  },
+  {
+   "dataset": "Glove 3D",
+   "K": 50,
+   "search_ms": 673.432,
+   "total_dev_ms": 715.521,
+   "sort_geom_ms": 41.797,
+   "v2_ms": 331.3
+  },
+  {
+   "dataset": "Glove 3D",
+   "K": 128,
+   "search_ms": 2168.9,
+   "total_dev_ms": 2210.881,
+   "sort_geom_ms": 41.67,
+   "v2_ms": 698.5
+  },
+  {
+   "dataset": "Manuscript",
+   "K": 5,
+   "search_ms": 1.552,
+   "total_dev_ms": 47.302,
+   "sort_geom_ms": 45.752,
+   "v2_ms": 1.1
+  },
+  {
+   "dataset": "Manuscript",
+   "K": 50,
+   "search_ms": 9.537,
+   "total_dev_ms": 55.131,
+   "sort_geom_ms": 45.561,
+   "v2_ms": 4.8
+  },
+  {
+   "dataset": "Manuscript",
+   "K": 128,
+   "search_ms": 33.152,
+   "total_dev_ms": 77.251,
+   "sort_geom_ms": 43.938,
+   "v2_ms": 11.5
+  }
+ ]
+}
