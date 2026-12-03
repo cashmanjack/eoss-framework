@@ -1,0 +1,98 @@
+{
+ "5": {
+  "hubs_ms": 104.246643,
+  "hubs_rc": 0,
+  "rtnn_runs": [
+   {
+    "sort": 39.4091,
+    "sortp": null,
+    "geom": 5.18996,
+    "search": 109.674,
+    "rc": 0
+   },
+   {
+    "sort": 39.87,
+    "sortp": null,
+    "geom": 4.98865,
+    "search": 104.823,
+    "rc": 0
+   },
+   {
+    "sort": 39.7392,
+    "sortp": null,
+    "geom": 4.96646,
+    "search": 107.831,
+    "rc": 0
+   }
+  ],
+  "search_ms": 107.831,
+  "fixed_ms": 44.705659999999995,
+  "total_dev_ms": 152.53665999999998,
+  "callB": "RTNN",
+  "callA": "RTNN"
+ },
+ "50": {
+  "hubs_ms": 111.430629,
+  "hubs_rc": 0,
+  "rtnn_runs": [
+   {
+    "sort": 39.6599,
+    "sortp": null,
+    "geom": 4.90495,
+    "search": 279.838,
+    "rc": 0
+   },
+   {
+    "sort": 39.4914,
+    "sortp": null,
+    "geom": 4.94082,
+    "search": 285.413,
+    "rc": 0
+   },
+   {
+    "sort": 39.6571,
+    "sortp": null,
+    "geom": 4.96692,
+    "search": 281.322,
+    "rc": 0
+   }
+  ],
+  "search_ms": 281.322,
+  "fixed_ms": 44.56485,
+  "total_dev_ms": 325.94602,
+  "callB": "RTNN",
+  "callA": "RTNN"
+ },
+ "128": {
+  "hubs_ms": 134.927141,
+  "hubs_rc": 0,
+  "rtnn_runs": [
+   {
+    "sort": 30.6904,
+    "sortp": null,
+    "geom": 4.95231,
+    "search": 831.079,
+    "rc": 0
+   },
+   {
+    "sort": 30.8674,
+    "sortp": null,
+    "geom": 4.96389,
+    "search": 849.067,
+    "rc": 0
+   },
+   {
+    "sort": 30.8204,
+    "sortp": null,
+    "geom": 4.96043,
+    "search": 830.574,
+    "rc": 0
+   }
+  ],
+  "search_ms": 831.079,
+  "fixed_ms": 35.78083,
+  "total_dev_ms": 866.7217099999999,
+  "callB": "RTNN",
+  "callA": "RTNN"
+ }
+}
