@@ -25,10 +25,13 @@ class Leaf:
 
 
 class Node:
-    def __init__(self, *kids):
-        assert 1 <= len(kids) <= 12
+    """None in the child list = an empty slot (slot gap, F523 trees). box = the box the PARENT declares for this node; given explicitly only for the
+    child-outside-parent trees, otherwise the union of the children."""
+    def __init__(self, *kids, box=None):
+        used = [k for k in kids if k is not None]
+        assert used and len(kids) <= 12
         self.kids = list(kids)
-        self.box = tuple((min(k.box[a][0] for k in kids), max(k.box[a][1] for k in kids)) for a in range(3))
+        self.box = box if box is not None else tuple((min(k.box[a][0] for k in used), max(k.box[a][1] for k in used)) for a in range(3))
 
 
 def X(x0, w=5, y=(96, 160), z=(96, 160)):
@@ -59,6 +62,9 @@ def compile_tree(root):
     for i, n in enumerate(order):
         base, slots = len(recs), []
         for k in n.kids:
+            if k is None:
+                slots.append(EMPTY)
+                continue
             q = [v for a in range(3) for v in (k.box[a][0], k.box[a][1] - 1)]
             assert all(0 <= v <= 255 for v in q) and all(k.box[a][1] > k.box[a][0] for a in range(3))
             if isinstance(k, Node):
@@ -75,7 +81,7 @@ def compile_tree(root):
 
 
 def sum_records(n):
-    return sum(sum_records(k) if isinstance(k, Node) else len(k.labels) for k in n.kids)
+    return sum(sum_records(k) if isinstance(k, Node) else len(k.labels) for k in n.kids if k is not None)
 
 
 def patch_file(root, root_off, rec_off):
@@ -83,7 +89,7 @@ def patch_file(root, root_off, rec_off):
     return struct.pack('<5I', MAGIC, root_off, rec_off, len(nodes), len(recs)) + b''.join(nodes) + b''.join(struct.pack('<II', r, 0) for r in recs)
 
 
-def check_wellformed(d, root):
+def check_wellformed(d, root, contain=True):
     """On a GAS read back from the device: walk it, check containment, single use, and that it equals the intended tree."""
     W = gas.walk(d)
     nodes, recs = compile_tree(root)
@@ -97,7 +103,7 @@ def check_wellformed(d, root):
         struct.pack_into('<Q', got, 0x10, (q >> 44 << 44) | idx)
         assert bytes(got) == nb, 'node %d differs from the intended bytes' % k
     for off, n in W.items():
-        if n['box'] is not None:
+        if contain and n['box'] is not None:
             for s in gas.slots(d, off):
                 assert all(n['box'][a][0] <= s[3][a][0] and s[3][a][1] <= n['box'][a][1] for a in range(3)), 'child outside parent'
     assert [struct.unpack_from('<I', d, rt + 8 * i)[0] for i in range(len(recs))] == recs
@@ -167,6 +173,8 @@ def predict(root, ray, key='entry_then_slot', depth_first=True):
 
     def hits(n, path):
         for s, c in enumerate(n.kids):
+            if c is None:
+                continue
             h = slab(c.box, ray)
             if h is not None:
                 yield k(h, s), path + (s,), c

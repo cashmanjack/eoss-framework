@@ -426,7 +426,7 @@ int main(int argc, char **argv)
     const bool random_fill = !strcmp(argv[4], "random");
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
-    const char *gas_patch = nullptr; int cands = 0;   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
+    const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0;   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
@@ -437,6 +437,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
         else if (!strcmp(argv[a], "--gas-patch") && a + 1 < argc) gas_patch = argv[++a];
+        else if (!strcmp(argv[a], "--gas-patch-late") && a + 1 < argc) { gas_patch = argv[++a]; gas_patch_late = true; }   // malformed trees: OptiX only ever traverses the unedited GAS
         else if (!strcmp(argv[a], "--cands") && a + 1 < argc) cands = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--imat") && a + 1 < argc) imat = argv[++a];   // --ias (Xform_1): instance object to world transform: id (default) | rz37 | rz90s2 | rx37 | snu
         else if (!strcmp(argv[a], "--imask") && a + 1 < argc) imask = (unsigned)strtoul(argv[++a], nullptr, 0);   // --ias: instance visibility mask (default 255; Mask_1)
@@ -550,18 +551,20 @@ int main(int argc, char **argv)
         OptixAccelBufferSizes bs2{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi2, 1, &bs2)); CUdeviceptr tmp2; CK(cudaMalloc((void **)&tmp2, bs2.tempSizeInBytes)); CK(cudaMalloc((void **)&gas2, bs2.outputSizeInBytes));
         OX(optixAccelBuild(ctx, 0, &ao, &bi2, 1, tmp2, bs2.tempSizeInBytes, gas2, bs2.outputSizeInBytes, &h2, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp2));
     }
+    bool bad_patch = false;
+    auto patch_and_dump = [&]() {
     if (gas_patch) {   // Trav_sem: before the dump and before the OptiX reference launch, so OptiX traverses the same edited tree. File: u32 magic, root_off, rec_off, nnodes, nrec; nodes (128 B each, +0x10 holds a record index in bits 0..43); records (8 B)
-        if (!aabb || ias || s2) { fprintf(stderr, "--gas-patch: --aabb only\n"); return 2; }
+        if (!aabb || ias || s2) { fprintf(stderr, "--gas-patch: --aabb only\n"); bad_patch = true; return; }
         const std::string f = read_file(gas_patch); unsigned hd[5];
-        if (f.size() < sizeof hd) { fprintf(stderr, "--gas-patch: short file\n"); return 2; }
+        if (f.size() < sizeof hd) { fprintf(stderr, "--gas-patch: short file\n"); bad_patch = true; return; }
         memcpy(hd, f.data(), sizeof hd); const unsigned root_off = hd[1], rec_off = hd[2], nn = hd[3], nr = hd[4];
         unsigned long long groot = 0; unsigned grec = 0, gnprim = 0;
         CK(cudaMemcpy(&groot, (void *)(gas + 0x20), 8, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&grec, (void *)(gas + 0xa0), 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&gnprim, (void *)(gas + 0x74), 4, cudaMemcpyDeviceToHost));
         if (hd[0] != 0x31565254u || f.size() != sizeof hd + 128ull * nn + 8ull * nr || root_off != groot || rec_off != grec || !nn || !nr || nr > gnprim || root_off + 128ull * nn > bs.outputSizeInBytes || rec_off + 8ull * nr > root_off) {
-            fprintf(stderr, "--gas-patch: file does not fit this GAS (root 0x%llx rec 0x%x prims %u size %zu)\n", groot, grec, gnprim, (size_t)bs.outputSizeInBytes); return 2; }
+            fprintf(stderr, "--gas-patch: file does not fit this GAS (root 0x%llx rec 0x%x prims %u size %zu)\n", groot, grec, gnprim, (size_t)bs.outputSizeInBytes); bad_patch = true; return; }
         std::vector<unsigned char> nodes(f.begin() + sizeof hd, f.begin() + sizeof hd + 128ull * nn);
         for (unsigned k = 0; k < nn; ++k) { unsigned long long q; memcpy(&q, &nodes[128 * k + 0x10], 8); const unsigned long long idx = q & ((1ULL << 44) - 1);
-            if (idx >= nr) { fprintf(stderr, "--gas-patch: record index out of range\n"); return 2; }
+            if (idx >= nr) { fprintf(stderr, "--gas-patch: record index out of range\n"); bad_patch = true; return; }
             q = (q & ~((1ULL << 44) - 1)) | ((((unsigned long long)gas + rec_off) >> 3) + idx); memcpy(&nodes[128 * k + 0x10], &q, 8); }
         CK(cudaMemcpy((void *)(gas + root_off), nodes.data(), nodes.size(), cudaMemcpyHostToDevice));
         CK(cudaMemcpy((void *)(gas + rec_off), f.data() + sizeof hd + 128ull * nn, 8ull * nr, cudaMemcpyHostToDevice));
@@ -573,6 +576,8 @@ int main(int argc, char **argv)
         CK(cudaMemcpy(b.data(), (void *)gas, b.size(), cudaMemcpyDeviceToHost));
         FILE *f = fopen(dump, "wb"); fwrite(b.data(), 1, b.size(), f); fclose(f);
     }
+    };
+    if (!gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; }
 
     if (ias && (slim || !sched.empty() || resume || start_off >= 0 || use_path || start_file || loopk || outer != 1 || !compute_opt.empty() || thrash || !wact.empty() || active != 32 || passes != 1 || energy_s > 0)) { fprintf(stderr, "--ias: plain launches only\n"); return 2; }
     // --ias: one instance of the GAS (identity transform) under an IAS
@@ -735,6 +740,7 @@ int main(int argc, char **argv)
     CK(cudaMemcpy(ref.data(), prm.out, NR * sizeof(RefOut), cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
     TICK("optix reference done");
+    if (gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; CK(cudaDeviceSynchronize()); printf("gas patched after the OptiX reference launch\n"); }
     if (dump_ref) { FILE *rf = fopen(dump_ref, "wb"); fwrite(ref.data(), sizeof(RefOut), NR, rf); fclose(rf); }
 
     // ---- checks before anything is handed to ttu_one -----------------------------
@@ -1265,6 +1271,7 @@ int main(int argc, char **argv)
         for (int rr = 0; rr < cands && e == cudaSuccess; ++rr) {
             std::vector<unsigned> cur = in, o(out.size()), fill(out.size(), 0x77777777u);
             std::vector<int> done(LANES, 0); std::vector<std::vector<unsigned>> log(LANES);
+            for (unsigned i = (unsigned)active; i < LANES; ++i) done[i] = 1;   // masked lanes (--active L, --smfilter build) never store
             for (int round = 0; round <= resume && e == cudaSuccess; ++round) {
                 bool any = false; for (unsigned i = 0; i < LANES; ++i) any |= !done[i];
                 if (!any) break;
