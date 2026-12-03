@@ -1,0 +1,27 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v24",
+ "predictions": "predictions_20261203T110231.json",
+ "measured": "measured_20261203T110422.json",
+ "rows": [
+  {
+   "K": 50,
+   "predicted_ms": 0.191255,
+   "measured_ms": 1.34181,
+   "ratio": 7.015816579958694,
+   "ln_ratio": 1.948167111620775,
+   "inside_factor_2": false,
+   "full_clock": true
+  }
+ ],
+ "summary": {
+  "rows": 1,
+  "rows_measured": 1,
+  "rows_missing": 0,
+  "inside_factor_2": 0,
+  "rms_ln_ratio": 1.94817,
+  "rms_factor": 7.01582,
+  "median_abs_ln_ratio": 1.94817,
+  "worst_ratio": 7.01582
+ }
+}
