@@ -297,14 +297,32 @@ def ttuccttl_bytes():
     return ins.bytes
 
 
+CCTL_CNT = 88   # --cctlloop loop counter: not an input register; stored at the end (0 = the loop completed)
+
+
+def nanosleep_pt(ns):
+    """NANOSLEEP ns, unpredicated: nanosleep_p1 with the guard predicate field set to PT."""
+    return _instr(0x095d | (7 << 12) | (ns << 32), 7 << 23, 2, 1, 7, 7, 0)
+
+
+def cctl_loop_words(stage, ns):
+    """The loop body of --cctlloop without its branch."""
+    w = [ttuccttl_bytes() if stage == 1 else ctrl.NOP_BYTES]
+    w += [ctrl.write_control(ctrl.NOP_BYTES, stall=15)] * 4
+    if ns: w.append(nanosleep_pt(ns))
+    w.append(iadd3_imm(CCTL_CNT, CCTL_CNT, 0xffffffff, 6))
+    w.append(lop3(0, CCTL_CNT, 255, 255, 0xfc, 13, pu=5))                    # P5 = counter != 0
+    return w
+
+
 def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out=95, preclk=False, barnops=1,
-          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False):
+          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0):
     global INPUTS, GROUP_LEN, _BRA_SM
     _BRA_SM = sm
     if emit:   # rehosting (Jack 2026-11-24): the group and the ISETP come from the EoSS encoder (ttu/rehost/emit_group.py), no dump is opened, no OptiX byte is read.
         import inspect
         sg = inspect.signature(build).parameters
-        allowed = {'stage', 'binpath', 'dump', 'out', 'emit', 'clock', 'sync', 'regs', 'max_out', 'barnops', 'gtime', 'preclk', 'compact_out', 'sm', 'sync', 'smfilter', 'sleepb'}   # smfilter, sleepb (TPC sharing study, 2026-12-02): harness instructions only, the group is unchanged
+        allowed = {'stage', 'binpath', 'dump', 'out', 'emit', 'clock', 'sync', 'regs', 'max_out', 'barnops', 'gtime', 'preclk', 'compact_out', 'sm', 'sync', 'smfilter', 'sleepb', 'cctlloop', 'cctlns'}   # smfilter, sleepb (TPC sharing study, 2026-12-02): harness instructions only, the group is unchanged
         loc = dict(locals())
         bad = [k for k in sg if k not in allowed and loc[k] != sg[k].default]
         assert not bad and dump is None and sm == 89, '--emit: plain SM89 GAS group only, no dump (offending: %s)' % bad
@@ -530,6 +548,36 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
             assert sibling and twice and remap and clock and not (ownfence or cctl or l1t or thrash or prewarm or decoy or slim or loop or outer or ias), '--sibccctl: --smfilter --twice --remap --clock --sibling, plain'
             sibccctl_bra = len(body)
             body.append(bra_fwd(1, 7, 0))   # offset patched below
+    if cctlloop:   # TTUCCTL rate test (Jack's scoped approval, 2026-12-02): NO session and no group. A counted loop of one TTUCCTL.IVALL (stage 0: NOP), 4 stall 15 NOPs and an optional unpredicated NANOSLEEP
+        assert emit and smfilter and clock and gtime and not (sync or sleepb or preclk) and 1 <= cctlloop <= 200000 and 0 <= cctlns <= 100000, '--cctlloop N [--cctlns NS]: --emit --smfilter --clock --gtime'
+        body.append(cs2r_globaltimer(GT_START))
+        body.append(cs2r_clock(CLK_START))
+        body.append(iadd3_imm(CCTL_CNT, 255, cctlloop, 6))
+        g0 = len(body)                                                       # loop top = the TTUCCTL slot
+        body += cctl_loop_words(stage, cctlns)
+        body.append(bra_back(5, 7, (g0 - (len(body) + 1)) * 16))
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))
+        body.append(cs2r_clock(CLK_END))
+        body.append(cs2r_globaltimer(GT_END))
+        outputs = [r for r in OUTPUTS if r <= max_out]
+        for r in outputs: body.append(field(stg[r], 32, r))
+        assert low12(orig[ex[0] + 1]) == 0x947, 'expected BRA self after EXIT'
+        body += [orig[ex[0]], orig[ex[0] + 1]]
+        assert len(body) <= len(orig)
+        body += [ctrl.NOP_BYTES] * (len(orig) - len(body))
+        for (off, _), w in zip(ins, body): p.data[off:off + 16] = w
+        if regs:
+            assert regs % 8 == 0 and regs >= 96 + 3
+            assert set_regcount(p.data, sec[0][2], regs), 'register count field not found'
+        p.save(out)
+        sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
+        meta = {'stage': stage, 'cctlloop': cctlloop, 'cctlns': cctlns, 'emit': True, 'smfilter': True, 'clock': True, 'gtime': True, 'sm': sm, 'regs': regs, 'sha256': sha, 'section': sec[0][2], 'group_index': g0, 'remap': False,
+                'regmap': {}, 'top_reg': 95, 'clk': [CLK_START, CLK_START + 1], 'gt': [GT_START, GT_START + 1], 'inputs': INPUTS, 'outputs': outputs, 'in_ptr': in_ptr, 'twice': False}
+        meta['clk'], meta['gt'] = [CLK_START, CLK_END], [GT_START, GT_END]
+        json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
+        print('built %s stage %d cctlloop %d ns %d, loop top %d, sha256 %s' % (out, stage, cctlloop, cctlns, g0, sha))
+        return out
     body.append(isetp)
     body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))               # P0 ready
     if sleepb:   # Memory_5 timing: the block on SM B (P1 = SM is not A, from the SM filter) sleeps before its trace
@@ -796,6 +844,8 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True)
+    a.add_argument('--cctlloop', type=int, default=0, help='TTUCCTL rate test: iterations (no session)')
+    a.add_argument('--cctlns', type=int, default=0, help='--cctlloop: nanosleep per iteration, ns')
     a.add_argument('--bin', default='/dev/shm/setup3/setup3')
     a.add_argument('--dump', default=os.path.expanduser('~/eoss/notes/setup4/sm89_pipeline_fnaddr-0x14000.bin'))
     a.add_argument('--out')
@@ -852,4 +902,4 @@ if __name__ == '__main__':
     x = a.parse_args()
     if x.sm == 120 and x.dump.endswith('sm89_pipeline_fnaddr-0x14000.bin'): x.dump = os.path.join(HERE, '..', '..', '..', 'notes', 'setup4_sm120', 'dump_sm120_fn-0x20000_len0x20000.bin')
     build(x.stage, x.bin, None if x.emit else x.dump, x.out or '%s_s%d%s%s%s' % (x.bin, x.stage, 'c' if x.clock else '', 'b' if x.sync else '', 'r%d' % x.regs if x.regs else '') + ('m%d' % x.max_out if x.max_out != 95 else '') + ('p' if x.preclk else '') + ('n%d' % x.barnops if x.barnops != 8 else '') + ('t' if x.twice else '') + ('k' if x.compact_out else '') + ('f' if x.smfilter else '') + ('g' if x.gtime else '') + ('x' if x.remap else '') + ('h%d' % x.thrash if x.thrash else '') + ('q' if x.sr133 else '') + ('d' if x.dualgo else '') + ('z%d' % x.sleepb if x.sleepb else '') + ('a%d' % x.alu if x.alu else '') + ('l' if x.slim else '') + ('L%d' % x.loop if x.loop else '') + ('o%ds%d' % (x.outer, x.stride) if x.outer else '') + ('N' if x.lean else '') + ('Nl' if x.lean_ld else '') + ('Ns' if x.lean_st else '') + ('H' if x.hoist else '') + ('C' if x.coal else '') + ('I' if x.ias else '') + ('W%d' % x.prewarm if x.prewarm else '') + ('T%d' % x.l1t if x.l1t else '') + ('n' if x.l1t_nofirst else '') + ('S%d' % x.sectors if x.sectors != 1 else '') + ('Y' if x.bypass else '') + ('D' if x.decoy else '') + ('B' if x.bypass_first else '') + ('F' if x.ownfence else '') + ('K' if x.sibccctl else '') + ('O' if x.ownccctl else '') + ('e%d' % x.delay if x.delay else '') + ('M%d' % x.stream if x.stream else ''),
-          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit)
+          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns)

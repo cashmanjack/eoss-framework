@@ -95,8 +95,67 @@ def cctl_variant_bytes(name, base):
     return lo.to_bytes(8, 'little') + hi.to_bytes(8, 'little')
 
 
+# TTUCCTL rate test (Jack's scoped approval, 2026-12-02; CLAUDE.md Safety): a kernel with NO TTU session whose only TTU instruction is one TTUCCTL.IVALL inside a counted loop.
+# Only these (iterations, nanosleep ns) pairs are accepted: the single TTUCCTL and the periods of about 100, 10, 1 microseconds and back to back (model/proposal_ttucctl.md, Test A).
+CCTLLOOP_APPROVED = {(1, 0), (50, 100000), (500, 10000), (5000, 1000), (150000, 0)}
+ANY_TTU_OPCODES = {0x3d0, 0x3d1, 0x3d2, 0x3d3, 0x3d4, 0x3d5, 0x9d4}
+
+
+def check_cctlloop(path, meta):
+    import build_patch as BP
+    data = open(path, 'rb').read(); sha = hashlib.sha256(data).hexdigest()
+    res = []
+    ok = lambda name, cond, info='': res.append((name, bool(cond), info))
+    ok('K1 sha256 matches build', sha == meta['sha256'], sha)
+    N, ns, stage = meta['cctlloop'], meta['cctlns'], meta['stage']
+    ok('K2 (iterations, ns) is one of the approved pairs', (N, ns) in CCTLLOOP_APPROVED, (N, ns))
+    archs = sorted(set(int(x) for x in re.findall(r'\.sm_(\d+)\.cubin', os.popen('cuobjdump -lelf %s' % path).read())))
+    ok('K3 SM89 only, stage 0 or 1', archs == [89] and meta.get('sm', 89) == 89 and stage in (0, 1), (archs, stage))
+    p = BinaryPatcher(path)
+    hits = [(s[2], off, b) for s in p.sections for off, b in elf.iter_instructions(p.data, s) if low12(b) in ANY_TTU_OPCODES]
+    sec = [s for s in p.sections if s[2] == meta['section']]
+    ok('K4 one ttu_one section', len(sec) == 1 and meta['section'].endswith('.ttu_one'))
+    body = [b for _, b in elf.iter_instructions(p.data, sec[0])]
+    top = meta['group_index']
+    if stage == 0:
+        ok('K5 stage 0: no TTU instruction anywhere in the binary', not hits, len(hits))
+    else:
+        ok('K5 stage 1: exactly one TTU instruction in the whole binary, a TTUCCTL in ttu_one at the loop top',
+           len(hits) == 1 and hits[0][0] == meta['section'] and low12(hits[0][2]) == 0x3d5 and low12(body[top]) == 0x3d5, [(h[0][-12:], hex(low12(h[2]))) for h in hits])
+        ok('K6 TTUCCTL bytes equal the EoSS encoder output, ivall bit 80, unpredicated', bytes(body[top]) == BP.ttuccttl_bytes() and bit(body[top], 80) and pred(body[top]) == (7, 0))
+    ex = next(i for i, b in enumerate(body) if low12(b) == 0x94d and pred(b) == (7, 0))
+    dec = Decoder(ISASpec.load(sm=89))
+    fails = [i for i in range(ex) if dec.decode(0, body[i]).n_failed]
+    ok('K7 body decodes with 0 failed checks up to EXIT', not fails, fails[:5])
+    # the loop, written out here instruction by instruction
+    nop15 = BP.ctrl.write_control(BP.ctrl.NOP_BYTES, stall=15)
+    want = [BP.ttuccttl_bytes() if stage == 1 else BP.ctrl.NOP_BYTES] + [nop15] * 4 + ([BP.nanosleep_pt(ns)] if ns else [])
+    want += [BP.iadd3_imm(88, 88, 0xffffffff, 6), BP.lop3(0, 88, 255, 255, 0xfc, 13, pu=5)]
+    bra = top + len(want)
+    ok('K8 loop body: TTUCCTL (stage 0 NOP), 4 stall 15 NOPs, NANOSLEEP ns if any, counter minus 1, P5 = counter != 0', body[top:bra] == want, top)
+    ok('K9 then one backward @P5 BRA to the loop top', bytes(body[bra]) == bytes(BP.bra_back(5, 7, (top - (bra + 1)) * 16)), bra)
+    ok('K10 right before the loop: global timer, clock, counter = N (the recorded iterations)',
+       body[top - 3:top] == [BP.cs2r_globaltimer(meta['gt'][0]), BP.cs2r_clock(meta['clk'][0]), BP.iadd3_imm(88, 255, N, 6)], N)
+    brs = [i for i in range(ex) if low12(body[i]) in (0x947, 0x949, 0x943, 0x945, 0x941)]
+    ok('K11 no other branch, call or convergence instruction before the final EXIT', brs == [bra], brs)
+    ok('K12 no barrier and no atomic before the final EXIT', not [i for i in range(ex) if low12(body[i]) in (0xb1d, 0x98e, 0x9a8)])
+    pex = [i for i in range(ex) if low12(body[i]) == 0x94d]
+    ok('K13 one predicated EXIT (the SM filter: S2R SR_VIRTUALSMID, two compares) before the loop',
+       len(pex) == 1 and pex[0] < top - 3 and pred(body[pex[0]]) != (7, 0) and low12(body[pex[0] - 3]) == 0x919 and ((W(body[pex[0] - 3]) >> 72) & 0xff) == 0x43
+       and low12(body[pex[0] - 2]) == 0x20c and low12(body[pex[0] - 1]) == 0x20c, pex)
+    ok('K14 ends with EXIT and BRA self, then only NOP padding', low12(body[ex + 1]) == 0x947 and all(low12(b) == 0x918 for b in body[ex + 2:]))
+    regs = int(next(l for l in os.popen('cuobjdump --dump-resource-usage %s' % path).read().split('Function ttu_one:')[1].split('\n') if 'REG:' in l).split('REG:')[1].split()[0])
+    ok('K15 declared registers >= 98, no stack', regs >= 98 and 'STACK:0' in os.popen('cuobjdump --dump-resource-usage %s' % path).read().split('Function ttu_one:')[1].split('\n')[1], regs)
+    for name, good, info in res: print('%-55s %s %s' % (name, 'PASS' if good else 'FAIL', info))
+    allok = all(r[1] for r in res)
+    if allok: open(path + '.checked', 'w').write(sha)
+    print('ALL PASS' if allok else 'FAILED', sha)
+    return allok
+
+
 def check(path):
     meta = json.load(open(path + '.layout.json'))
+    if 'cctlloop' in meta: return check_cctlloop(path, meta)
     data = open(path, 'rb').read()
     sha = hashlib.sha256(data).hexdigest()
     res = []
