@@ -14,3 +14,11 @@ Predictions: 20 warps: sibling pairs 1.0 to 1.2, other TPC pairs 1.9 to 2.05. 1 
 Rule (20 warps, global timer overlap at least 0.8): sibling aggregate at most 1.3 and other TPC at least 1.8 means a resource private to the TPC limits (not L2 or DRAM, since the BVH stays in node state). It cannot tell the traversal unit from the TPC's own L1s, which feed the unit. Anything else is reported as not decided.
 The second half (triangles on one SM, custom primitives on the sibling) is NOT run: a custom primitive query ends at its first candidate and needs a resume loop, and no own encoder looping kernel can be pinned to a chosen SM.
 Every variant build: hit ray (tri1) and miss ray (par:1024:s) result registers and cycles against the plain own encoder build, before any measurement. Any difference stops the study.
+
+## T3. Constructive or destructive sharing (own encoder group, identical rays that enter every box and hit nothing)
+(a) Warm then trace. One warp. The tracer on SM 0 waits 900 microseconds after the SM filter, then traces once. Arms: alone (cold in the launch); sibling SM 1 traced the same BVH first; SM 2 (other TPC) traced it first; sibling traced first but the tracer uses a second, separately built copy. Scenes par:256:s, par:1024:s (68 KB), par:4096:s (263 KB). Saved = 1 - tracer cycles / alone cycles. The global timer must show the warmer ended before the tracer began.
+Predictions, saved: same BVH from the sibling 0.5 to 0.65 (256), 0.45 to 0.65 (1,024), 0.05 to 0.35 (4,096); other TPC at most 0.05; second copy at most 0.05.
+Rule: SM 0 "saves" from SM 1's warming if saved is at least 0.2 with the sibling and at most 0.1 with the other TPC and with the second copy.
+(b) Concurrent. Both SMs trace at once, same BVH against two separately built copies of it (same shape, different addresses), sibling pair and other TPC pair, scenes par:1024:s, par:8192:s, par:16384:s (about 1 MB), 1 and 4 warps per SM. R = mean paired span with two copies / mean paired span with one shared BVH.
+Predictions: other TPC R 0.97 to 1.03; sibling R 1.0 to 1.3 at 1 warp, 0.95 to 1.15 at 4 warps (low confidence).
+Rule: constructive if sibling R at least 1.10, destructive for the shared case if R at most 0.91, otherwise no difference shown.
