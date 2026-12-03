@@ -55,7 +55,7 @@ def hit_miss_check(basep, varp, tag, extra=()):
     for scene, wanthit in (('tri1', 1), ('par:1024:s', 0)):
         a = ['--scene', scene, '--warps', '1', '--repeat', '3']; one = ['--blocks', '1', '--sms', '0,0']
         j1 = go(basep, tag + '_basea', a, blocks_ran=1); j2 = go(basep, tag + '_baseb', a, blocks_ran=1)
-        v = go(varp, tag + '_var', a + (one if '_s' in varp else []) + list(extra), blocks_ran=1)
+        v = go(varp, tag + '_var', a + (one if '_s' in varp else []) + list(extra(scene) if callable(extra) else extra), blocks_ran=1)
         mask = {k for l in range(32) for k in range(96) if j1['out'][l][k] != j2['out'][l][k]} | {18, 19, 20, 22, 23, 24, 25, 84, 85, 86, 87, 92, 93}   # 92:93 = the harness input pointer (moves with other allocations)
         dif = sorted({k for l in range(32) for k in range(96) if k not in mask and j1['out'][l][k] != v['out'][l][k]})
         hit = int(str(v['out'][0][3]), 0) if isinstance(v['out'][0][3], str) else v['out'][0][3]
