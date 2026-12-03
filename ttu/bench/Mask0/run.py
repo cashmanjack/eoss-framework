@@ -94,7 +94,7 @@ def ias(raw, st_, m, im, geom):
         sys.exit('STOP: %s\n%s' % (o, log[-2500:]))
     j = json.load(open(o))
     if st_ == '0':
-        print('IAS stage 0 ok ray %02x inst %02x %s' % (m, im, geom)); return
+        print('IAS stage 0 ok ray %s inst %02x %s' % (tag, im, geom)); return
     r = j['out']
     L = r[0]
     regs = (3, 6, 7, 24, 25, 26, 27)   # IAS group results: R3 hit, R6:R7 distance (R7 the t word), R24:R25 u v, R26:R27 pair (miss: R6, R7, R24, R25 all ones)

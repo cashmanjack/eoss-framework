@@ -21,3 +21,5 @@ P1 held (302, lower edge). P2 held (no rise). P3: per node MISSED (0.56, predict
 
 ## Limits
 Identical lanes only (distinct rays cost 4.5 to 5.9 times more, F197). Box tests measured on missed LEAF slots of custom primitive nodes, never on internal slots that miss, and never on hit children. Chains have no stack. Triangle count per leaf assigned by box containment. Rates are for one SM's unit.
+
+**Correction (2026-12-03, model/results_cost2.md):** the chain latency of 302 per node is with L1 cold (one session per launch), NOT with nodes held in node state; warm it is 40.5. The node coefficient of the triangle scene fit (127) has a standard error of 133 and is not a measurement.
