@@ -106,3 +106,24 @@ under estimated by about C / Ce (here 192 / 93, a factor 2). The dry run's cb is
 3. Row R3 (RTNN unsorted over sorted) is restored, predicted from the two dumps. The measured quantity is the program's `KERNEL queries` event time, `-qs 0 -ps 0` over the defaults, both with `-p 0 -s 0 -m 0 -d 0` in radius mode, medians of 3.
 Constants of R3 are frozen in FROZEN.md (F123 and F127 on the 4070 Ti); R3 is therefore also a test of whether that fit transfers to the 4090.
 
+
+## Revision 2.4 (2026-12-03, tethys, before any new dataset exists): RTNN input is converted to commas and every point is checked; a tool revision, not a model revision
+
+**Reason (F604).** RTNN reads lines with `sscanf "%lf,%lf,%lf"` and ignores the result. On a space separated file it builds (x, 0, 0) without any message. This made nine cells of the fair table wrong, and the blind tools handed the data file to RTNN unchanged, so a space separated blind dataset would have repeated it. Approved by Jack, 2026-12-03.
+
+1. Every non blank line of a dataset file must hold exactly 3 finite numbers, separated by commas or white space, at most 1000 characters. Anything else is refused. (This replaces "3 columns, comma or space"; Arkade still uses columns 1 and 2.)
+2. Every RTNN process of the tools reads a comma separated copy of the file (same number text, blank lines dropped), made in /dev/shm and removed afterwards. The CPU replay and the data hash use the source file. TrueKNN and kNN read both forms and Arkade inputs are written by the tool, so they are unchanged and not covered by this check.
+3. Before the timed RTNN runs of a step, and on every BVH dump, the points RTNN built (`points.bin`) and the queries it launched (`rays0.bin`) are compared with the source as float32 values, as a multiset (RTNN reorders both). Any difference, a missing dump, or a build that cannot dump: the tool refuses.
+4. The load check launch is added to the allowed list under the terms of item 4 there: no timing, output discarded, the process killed through its own handle once the query file is complete. Its dump is deleted at once.
+5. `model/priorworks/blind_pipeline.py` (Phase 13) still hands the file to RTNN unchanged. It is one of the frozen model files and is not edited. It is not a blind test tool and must not be run on data that is not comma separated.
+6. No constant, form, seed, sample size or scoring rule changed. The model v1 and v2 files are unchanged (v1 hashes verified).
+
+Tool hashes at this revision (first 12 hex digits of sha256; each output file also records the hash of the tool that wrote it):
+
+```
+48942e58cd96  model/blind_tools/blind_common.py
+7d4aab8d80f2  model/blind_tools/blind_predict.py
+191adbef5bd6  model/blind_tools/blind_primary.py
+ca2cab327df8  model/blind_tools/blind_measure.py
+d100c93d73ea  model/blind_tools/blind_score.py
+```

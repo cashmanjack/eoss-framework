@@ -26,6 +26,7 @@ def main():
     ap.add_argument('--gpu', default='1'); ap.add_argument('--sm', default=None); ap.add_argument('--dry-run', action='store_true'); ap.add_argument('--no-push', action='store_true'); ap.add_argument('--no-commit', action='store_true')
     a = ap.parse_args(); label = 'DRY RUN' if a.dry_run else 'BLIND'
     frozen = bc.verify_frozen()
+    bc.read_source(a.data)                                                   # RULE.md revision 2.4: 3 values per line, or refuse
     sm = bc.sm_for(a.gpu, a.sm); m1.SM = sm                                  # the only parameter passed into the frozen model
     if m1.CLK != bc.CLK: raise SystemExit('model clock constant differs from the frozen 2.5e9')
     out = os.path.join(bc.REPO, 'model', 'blind', ('dry_run_' if a.dry_run else '') + a.name)

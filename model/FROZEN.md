@@ -197,3 +197,12 @@ abc3cec59f8d  model/diag/v2_predictions_24.json
 These are expectations, not pass marks.
 
 **Known limits, with all 24 cells.** v2 is below the measured time on all 24 (0.21 to 0.95). K 128: 0.21 to 0.51. The K trend holds on the corrected sets from K 5 to K 128 (Gowalla K 50 is the highest of its three, so it is not monotonic). The Mochi limit above stands unchanged. No recorder run has checked the 3D candidate counts of the three corrected sets. Before any blind test: `blind_pipeline.py` and `model/blind_tools` hand the data file to RTNN unchanged, so a space separated file would repeat F604; v2's input rule requires comma separated data and a check that the program loaded the source points.
+
+## Pre-registered expectations for the blind test (2026-12-03, before any new dataset is chosen or run; no model change)
+
+1. **Arkade absolute row (v1 primary): it has no fixed launch term (F602).** It is expected to UNDER predict (measured above predicted) on launches where the fixed part dominates, which includes the 10,000 query launches of this protocol. Already written on 2026-11-25 above; restated here so both expectations stand together. A miss of this kind is expected and is not repaired after the fact.
+2. **v2 under predicts every cell, worst at K 128.** On all 24 known cells v2 predicted less than measured (0.21 to 0.95; at K 128 0.21 to 0.51). Expected on a new dataset: v2 below measured at every K, and predicted over measured lowest at K 128. This is stronger than N1 and N4 above, which allow some exceptions; both are scored as written.
+
+Where v2 can be scored: it is a kNN mode model. The primary RTNN rows of `model/blind/RULE.md` are radius mode, where a ray does end early, and v2 does not apply to them. v2 is scored only against kNN mode search times (`blind_measure.py`), and only if its predictions (`model/diag/model_v2_rtnn.py`, C from the source file's points) are committed and pushed before that measurement. No tool does that step yet.
+
+Tool revision, same day: `model/blind/RULE.md` revision 2.4 (comma conversion and load check, F604). The tools are not part of either model.

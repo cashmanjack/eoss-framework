@@ -8,7 +8,7 @@
 
 Every step writes a file that is never overwritten, commits it and pushes it before the next step may run (guards below). The only GPU runs before the predictions are the
 sample procedures of RULE.md and the Arkade reference launch. All constants are in model/FROZEN.md; the frozen model_v1_rtnn.py is imported, not copied."""
-import os, re, sys, json, math, time, argparse, statistics, subprocess
+import os, re, sys, json, math, time, argparse, statistics, subprocess, atexit
 import numpy as np
 from scipy.spatial import cKDTree
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, '..', 'priorworks'))
@@ -98,6 +98,18 @@ def need_data():
     if not A.data: raise SystemExit('--data is required')
     if not os.path.exists(A.data): raise SystemExit('no such data file')
 
+# ---------------------------------------------------------------- RTNN input (RULE.md revision 2.4): every RTNN process reads the comma copy, after a load check
+_RT = {}
+def rtnn_input():
+    """(comma copy of --data, its float32 points). Made once per process, removed at exit. CPU replay and data hash keep using the source file."""
+    if not _RT:
+        dst = SCR + '_comma.csv'; _RT['pts'] = bc.to_comma(A.data, dst); _RT['path'] = dst; atexit.register(lambda: os.path.exists(dst) and os.remove(dst))
+    return _RT['path'], _RT['pts']
+def rtnn_check(exe, r, K, flags=(), qfile=None, qpts=None):
+    f, pts = rtnn_input(); B.idle_check()
+    cmd = [exe, '-f', f] + (['-q', qfile] if qfile else []) + ['-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'] + list(flags)
+    return bc.load_check(cmd, os.path.dirname(exe), B.env(extra={'RTNN_DRAM_GB': '11.5958'}), pts, pts if qpts is None else qpts)
+
 # ---------------------------------------------------------------- parsers
 def t_rtnn(txt, key): m = re.search(r'time ' + key + r': ([0-9.eE+-]+) ms', txt); return float(m.group(1)) if m else None
 def tk_parse(txt):
@@ -118,7 +130,8 @@ def dump_run(K, r, cfg, N):
     exe = RT[K]; d = dump_dir(K, cfg)
     if os.path.exists(d): raise SystemExit('dump directory exists: ' + d)
     os.makedirs(d); B.idle_check()
-    p = subprocess.Popen([exe, '-f', A.data, '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'] + SORT_FLAGS[cfg], cwd=os.path.dirname(exe),
+    src, spts = rtnn_input()
+    p = subprocess.Popen([exe, '-f', src, '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'] + SORT_FLAGS[cfg], cwd=os.path.dirname(exe),
                          env=B.env(extra={'RTNN_DUMP': d, 'RTNN_DRAM_GB': '11.5958'}), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     f = d + '/rays0.bin'; t0 = time.time(); ok = False
     while time.time() - t0 < 600:
@@ -126,8 +139,9 @@ def dump_run(K, r, cfg, N):
         if p.poll() is not None: ok = os.path.exists(f) and os.path.getsize(f) >= N * 32; break
         time.sleep(0.02)
     p.kill(); p.wait()
+    checked = bc.check_dump(d, spts, spts) if ok else None
     files = {n: dict(bytes=os.path.getsize(os.path.join(d, n)), sha256_12=bc.sha12(os.path.join(d, n))) for n in sorted(os.listdir(d))}
-    return dict(dir=d.replace(HOME, '~'), flags=SORT_FLAGS[cfg], ok=ok, files=files, timing_kept=False)
+    return dict(dir=d.replace(HOME, '~'), flags=SORT_FLAGS[cfg], ok=ok, files=files, load_check=checked, timing_kept=False)
 def dump_all(pts, N, cal):
     out = {}
     for K in KS:
@@ -168,16 +182,17 @@ def cal_rtnn(pts, N, doc):
     for K in KS:
         if K not in RT or K not in RTS: out[str(K)] = dict(missing='no real or stub build for K %d' % K); continue
         r = nine(radius99(tree, pts, K)); nq = min(N, max(int(round(0.02 * N)), 50000)); idx = np.sort(np.random.default_rng(SEEDS['rtnn_sample']).choice(N, nq, replace=False))   # RULE.md 2.2
-        lines = [l for l in open(A.data).read().splitlines() if l.strip()]; qf = '%s_rtnn_q%d.csv' % (SCR, K); write(qf, '\n'.join(lines[i] for i in idx) + '\n')
+        src, spts = rtnn_input(); lines = open(src).read().splitlines(); qf = '%s_rtnn_q%d.csv' % (SCR, K); write(qf, '\n'.join(lines[i] for i in idx) + '\n')
         cube = cube_len(tree, pts[idx], r); Cm = float(cube.mean()); sph = tree.query_ball_point(pts[idx], r, return_length=True, workers=-1).astype(float)
         Ce = np.where(sph > K, K * (cube + 1) / (sph + 1), cube); Cem = float(Ce.mean()); res = {}      # called candidates (F116 rule), FROZEN.md revision 1 of variant S
+        checks = {kind: rtnn_check(exe, r, K, qfile=qf, qpts=spts[idx]) for kind, exe in (('real', RT[K]), ('stub', RTS[K]))}      # before any timed run
         for kind, exe in (('real', RT[K]), ('stub', RTS[K])):
             runs = []
             for i in range(3):
-                x = run([exe, '-f', A.data, '-q', qf, '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(exe), {'RTNN_DRAM_GB': '11.5958'}, 300)
+                x = run([exe, '-f', src, '-q', qf, '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(exe), {'RTNN_DRAM_GB': '11.5958'}, 300)
                 txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); runs.append(x)
                 if x['rc'] != 0 or x['search_ms'] is None: break
-            res[kind] = dict(runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs))
+            res[kind] = dict(load_check=checks[kind], runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs))
         os.remove(qf); Tr, Ts = res['real']['median_ms'], res['stub']['median_ms']
         if Tr is None or Ts is None: out[str(K)] = dict(failed=True, radius=r, runs=res); continue
         sm = doc['sm']; raw = (Tr - Ts) * 1e-3 * sm * CLK / (nq * 1.10 * Cem); cbS = max(0.0, raw)
@@ -284,17 +299,18 @@ def meas_rtnn(pred):
     for K in KS:
         p = pred['rtnn'].get(str(K), {})
         if 'primary_ms' not in p or K not in RT: out[str(K)] = dict(missing='no prediction or build'); continue
+        src, _ = rtnn_input(); checks = dict(sorted=rtnn_check(RT[K], p['radius'], K), unsorted=rtnn_check(RT[K], p['radius'], K, flags=['-qs', '0', '-ps', '0']))
         runs = []
         for i in range(3):
-            x = run([RT[K], '-f', A.data, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
+            x = run([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
             txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); m_ = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m_.group(1)) if m_ else None; runs.append(x)
             if x['rc'] != 0 or x['search_ms'] is None: break
         uns = []
         for i in range(3):
-            x = run([RT[K], '-f', A.data, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0', '-qs', '0', '-ps', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
+            x = run([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0', '-qs', '0', '-ps', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
             txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); m_ = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m_.group(1)) if m_ else None; uns.append(x)
             if x['rc'] != 0 or x['kernel_ms'] is None: break
-        out[str(K)] = dict(runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if x['rc'] == 0]),
+        out[str(K)] = dict(load_check=checks, runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if x['rc'] == 0]),
                            unsorted_runs=uns, kernel_unsorted_ms=med([x['kernel_ms'] for x in uns if x['rc'] == 0]))
     return out
 def meas_tk(pred, N):

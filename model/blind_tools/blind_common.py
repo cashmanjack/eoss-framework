@@ -1,5 +1,6 @@
 """Shared helpers for the blind test tools (model v1, model/FROZEN.md, model/blind/RULE.md). CPU and git only; no GPU code here."""
-import os, re, sys, json, hashlib, subprocess
+import os, re, sys, json, hashlib, subprocess, tempfile, shutil, time
+import numpy as np
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 SM_TABLE = {'NVIDIA RTX 6000 Ada Generation': 142, 'NVIDIA GeForce RTX 4090': 128, 'NVIDIA GeForce RTX 4070 Ti': 60}   # chip specification; the only GPU dependent quantity (FROZEN.md)
 CLK = 2.5e9                                                                                                              # frozen constant (FROZEN.md), never changed
@@ -54,3 +55,61 @@ def commit(paths, msg, push=True):
 def six(x):
     """6 significant digits (the push scan flags long digit runs)."""
     return float('%.6g' % x) if isinstance(x, float) else x
+
+# ---------------------------------------------------------------- RTNN input (RULE.md revision 2.4, F604): comma conversion and load check
+# RTNN reads each line with sscanf "%lf,%lf,%lf" into a 1024 byte buffer and does not check the result: on a space separated file it silently builds (x, 0, 0).
+
+def read_source(path):
+    """Strict reader of a dataset file: every non blank line has exactly 3 finite numbers separated by commas or white space. Returns (token rows, float32 points)."""
+    toks = []
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            s = line.strip()
+            if not s: continue
+            t = re.split(r'\s*,\s*|\s+', s)
+            if len(t) != 3 or len(s) > 1000: raise SystemExit('%s line %d: need exactly 3 values per line, got %r: refusing' % (path, n, s[:80]))
+            toks.append(t)
+    try: pts = np.array(toks, dtype=np.float64).astype(np.float32)
+    except ValueError as e: raise SystemExit('%s: not a number (%s): refusing' % (path, e))
+    if not len(pts) or not np.isfinite(pts).all(): raise SystemExit('%s: empty or non finite values: refusing' % path)
+    return toks, pts
+
+def to_comma(src, dst):
+    """Write src as a comma separated file for RTNN (same number text, blank lines dropped). dst must not exist. Returns the float32 points of src."""
+    toks, pts = read_source(src)
+    with open(dst, 'x') as f: f.write(''.join(','.join(t) + '\n' for t in toks))
+    return pts
+
+def _rows(a):
+    a = np.ascontiguousarray(a, np.float32)
+    return a[np.lexsort((a[:, 2], a[:, 1], a[:, 0]))].tobytes()
+
+def check_dump(d, points, queries):
+    """Every point RTNN built (points.bin) and every query it launched (rays0.bin) must equal the source, as float32, as a multiset (RTNN reorders both). Refuses on any mismatch."""
+    for name, width, want in (('points.bin', 3, points), ('rays0.bin', 8, queries)):
+        f = os.path.join(d, name)
+        if not os.path.exists(f): raise SystemExit('load check: RTNN wrote no %s in %s (a build without RTNN_DUMP, or it failed): refusing' % (name, d))
+        raw = np.fromfile(f, np.float32)
+        if raw.size % width: raise SystemExit('load check: %s is truncated: refusing' % name)
+        got = raw.reshape(-1, width)[:, :3]
+        if len(got) != len(want): raise SystemExit('load check FAILED: %s holds %d rows, the source has %d: refusing' % (name, len(got), len(want)))
+        if _rows(got) != _rows(want):
+            bad = [int((np.sort(got[:, i]) != np.sort(want[:, i])).sum()) for i in range(3)]
+            raise SystemExit('load check FAILED: %s differs from the source (differing values per column %s of %d rows): refusing' % (name, bad, len(want)))
+    return dict(points=int(len(points)), queries=int(len(queries)), all_equal=True)
+
+def load_check(cmd, cwd, env, points, queries, tmo=600):
+    """Run RTNN only to build and dump (no timing: output discarded, process killed through its own handle once the query file is complete), compare, delete the dump."""
+    d = tempfile.mkdtemp(prefix='blind_load_', dir='/dev/shm'); p = None
+    try:
+        p = subprocess.Popen(cmd, cwd=cwd, env=dict(env, RTNN_DUMP=d), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        f = os.path.join(d, 'rays0.bin'); t0 = time.time(); last = -1
+        while time.time() - t0 < tmo and p.poll() is None:
+            size = os.path.getsize(f) if os.path.exists(f) else -1
+            if size >= len(queries) * 32 and size == last: break
+            last = size; time.sleep(0.2)
+        p.kill(); p.wait()
+        return check_dump(d, points, queries)
+    finally:
+        if p is not None and p.poll() is None: p.kill(); p.wait()
+        shutil.rmtree(d, ignore_errors=True)

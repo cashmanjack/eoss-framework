@@ -36,10 +36,12 @@ def main():
         if r.returncode != 0: raise SystemExit('warm build failed: ' + r.stderr[-300:])
     B.WARM_BIN = warm
     env = B.env(extra={'RTNN_DRAM_GB': '11.5958'}); gi = B.gpu_info(); ts = time.strftime('%Y%m%dT%H%M%S'); res = {}
+    comma = '/dev/shm/blind_%s_%d_comma.csv' % (a.name, os.getpid()); pts = bc.to_comma(a.data, comma)      # RULE.md revision 2.4
     for K in P['ks']:
         r = P['pred'][str(K)]['radius']
         if K not in builds: res[str(K)] = dict(missing='no RTNN build for K %d given' % K); continue
-        cmd = [builds[K], '-f', a.data, '-sm', 'knn', '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0']; runs = []
+        cmd = [builds[K], '-f', comma, '-sm', 'knn', '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0']; runs = []
+        B.idle_check(); checked = bc.load_check(cmd, os.path.dirname(builds[K]), env, pts, pts)      # refuses on any mismatch, before any timed run
         for i in range(a.reps):
             x = B.run(cmd, os.path.dirname(builds[K]), env, 600); txt = x.pop('stdout') + '\n' + x['stderr']
             x['search_ms'] = t(txt, 'search compute'); x['sort_ms'] = t(txt, 'sort and/or partition queries'); x['geom_ms'] = t(txt, 'create and upload geometry'); x['total_ms'] = t(txt, 'total search time')
@@ -47,9 +49,10 @@ def main():
             runs.append(x)
             if x['rc'] != 0 or x['search_ms'] is None: break
         good = [x for x in runs if x['rc'] == 0 and x['search_ms'] is not None]; sm = [x['search_ms'] for x in good]
-        res[str(K)] = dict(cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), search_ms_median=statistics.median(sm) if sm else None, search_ms_min=min(sm) if sm else None, search_ms_max=max(sm) if sm else None,
+        res[str(K)] = dict(load_check=checked, cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), search_ms_median=statistics.median(sm) if sm else None, search_ms_min=min(sm) if sm else None, search_ms_max=max(sm) if sm else None,
                            all_runs_full_clock=bool(good) and all(x['clock']['full_clock'] for x in good), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
         print('K %d: search compute median %s ms (%d ok runs, full clock %s)' % (K, res[str(K)]['search_ms_median'], len(good), res[str(K)]['all_runs_full_clock']), flush=True)
+    os.remove(comma)
     doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of reps',
                tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res)
     mj = os.path.join(out, 'measured_%s.json' % ts)
