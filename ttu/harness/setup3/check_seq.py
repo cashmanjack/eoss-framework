@@ -153,8 +153,114 @@ def check_cctlloop(path, meta):
     return allok
 
 
+# Sampled warp timing builds (bittu/sample/clone.py): dispatch | A = the checked base body | B = a clone of it with clock probes. Every rule is checked against the base file,
+# which must itself pass check_seq; each thread runs exactly one of A and B, so each executed sequence is the base's.
+def check_sampled(path, meta):
+    import build_patch as BP
+    from ttu.rehost import asm as A
+    data = open(path, 'rb').read(); sha = hashlib.sha256(data).hexdigest()
+    res = []
+    ok = lambda name, cond, info='': res.append((name, bool(cond), info))
+    ok('S1 sha256 matches build', sha == meta['sha256'], sha)
+    base = meta['base']; bd = open(base, 'rb').read(); mb = json.load(open(base + '.layout.json'))
+    ok('S2 base file is the recorded one', hashlib.sha256(bd).hexdigest() == meta['base_sha'], base)
+    ok('S2 base passes check_seq (ALL PASS)', not mb.get('sampled') and check(base), base)
+    kind = 'loop' if mb.get('rtnn') else 'single'
+    archs = sorted(set(int(x) for x in re.findall(r'\.sm_(\d+)\.cubin', os.popen('cuobjdump -lelf %s' % path).read())))
+    ok('S3 SM89, same stage and kind as the base, base has no clock read of its own', archs == [89] and meta['stage'] == mb['stage'] and meta['sample_kind'] == kind and not mb.get('clock') and (kind == 'single' or mb.get('timing')), (archs, kind))
+    p, pb = BinaryPatcher(path), BinaryPatcher(base)
+    sv = [s for s in p.sections if s[2] == mb['section']][0]; sb = [s for s in pb.sections if s[2] == mb['section']][0]
+    iv = list(elf.iter_instructions(p.data, sv)); ib = list(elf.iter_instructions(pb.data, sb))
+    body = [b for _, b in iv]; bb = [b for _, b in ib]
+    outside = lambda data_, instrs: bytes(data_[:instrs[0][0]]) + bytes(data_[instrs[-1][0] + 16:])
+    ok('S4 same instruction count; the file outside ttu_one is byte for byte the base', len(body) == len(bb) and len(p.data) == len(pb.data) and outside(p.data, iv) == outside(pb.data, ib))
+    d = next(i for i, b in enumerate(bb) if low12(b) in (0x625, 0x825))
+    ex = next(i for i, b in enumerate(bb) if low12(b) == 0x94d and pred(b) == (7, 0))
+    n = ex + 2 - d; w = meta['sample_warp']
+    ok('S5 nothing but NOPs after the base EXIT and BRA self', all(low12(b) == 0x918 for b in bb[ex + 2:]))
+    # dispatch, rebuilt here
+    rd, rt = (122, 123) if kind == 'loop' else (50, 51)
+    nd = 5 if w == 0 else 7
+    bpath = d + nd + n
+    want = [BP.ctrl.write_control(BP.s2r_sr(rd, 0x21), stall=8), BP.ctrl.write_control(BP.ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), BP.lop3_abs_imm(7, rd, rd, 0xffffffe0, 6)]
+    if w: want += [BP.iadd3_imm(rt, 255, 32 * w, 6), BP.lop3(rd, rd, rt, 255, 0x3c, 6)]
+    want += [BP.lop3(0, rd, 255, 255, 0xfc, 13, pu=2), BP.B(W(BP.bra_fwd(2, 7, (bpath - (d + nd)) * 16)) | (1 << 15))]
+    ok('S6 prologue unchanged, then exactly the warp uniform dispatch (TID.X & ~31, @!P2 BRA to the clone)', 0 <= w < 32 and body[:d] == bb[:d] and body[d:d + nd] == want, (d, nd, w))
+    ok('S7 section A is the base body byte for byte', body[d + nd:bpath] == bb[d:ex + 2])
+    ins = meta['inserted']; blen = n + len(ins); B = body[bpath:bpath + blen]
+    ok('S8 after the clone only NOP padding', all(low12(b) == 0x918 for b in body[bpath + blen:]))
+    keep = [k for k in range(blen) if k not in set(ins)]
+    ok('S9 clone = base body plus the listed insertions', len(keep) == n and len(B) == blen and len(set(ins)) == len(ins), (len(keep), n))
+    # where[i]: clone index that a branch to base instruction i must reach (first inserted instruction before i)
+    where = {}
+    for j, k in enumerate(keep):
+        s = k
+        while s - 1 in set(ins): s -= 1
+        where[d + j] = s
+    bad = []
+    for j, k in enumerate(keep):
+        i = d + j; a, c = bb[i], B[k]
+        if low12(a) in (0x949, 0x943): bad.append((i, 'unsupported'))
+        if low12(a) in (0x947, 0x945) and i != ex + 1:
+            off = lambda x: ((W(x) >> 32) & 0xffffffff) - (1 << 32 if (W(x) >> 63) & 1 else 0)
+            t = i + 1 + off(a) // 16
+            mask = ~((0xffffffff << 32) | ((0x3ffff << 64) if low12(a) == 0x947 else 0))
+            signok = low12(a) != 0x947 or ((W(c) >> 64) & 0x3ffff) == (0x3ffff if off(c) < 0 else 0)
+            if not (d <= t <= ex and (W(a) & mask) == (W(c) & mask) and k + 1 + off(c) // 16 == where[t] and off(c) % 16 == 0 and signok): bad.append((i, 'branch'))
+        elif a != c: bad.append((i, 'bytes'))
+    ok('S10 every other cloned instruction is byte for byte the base; branches reach the same instruction', not bad, bad[:4])
+    # the inserted instructions
+    pr = [46, 47, 48, 49] if kind == 'single' else [110, 111, 112, 113, 114, 115]
+    stores = [b for b in bb[d:ex] if low12(b) == 0x986]; tmpl = stores[0]
+    st_ = lambda reg, slot: BP.field(BP.field(tmpl, 32, reg), 40, 4 * slot, 24)
+    exk = keep[ex - d]; g = mb['group_index']
+    block = lambda i: B[where[i]:keep[i - d]]
+    if kind == 'single':
+        exp = {g: [BP.cs2r_clock(46)], g + 20: [BP.cs2r_clock(48)], ex: [st_(46, 84), st_(47, 85), st_(48, 86), st_(49, 87)]}
+    else:
+        c8 = lambda r: BP.ctrl.write_control(BP.cs2r_clock(r), stall=8)
+        exp = {mb['loop_top'] - 2: [A.iadd3_imm(110, A.RZ, 0), A.iadd3_imm(111, A.RZ, 0), c8(112)],
+               g + 20: [c8(114), A.iadd3(110, 110, 112, stall=2), A.iadd3(111, 111, 114, stall=2)], mb['loop_bra']: [c8(112)], ex: [st_(110, 8), st_(111, 9)]}
+    got = {i: block(i) for i in range(d, ex + 2) if block(i)}
+    ok('S11 the insertions are exactly the clock probes at their positions (rebuilt here), none inside the group', got == exp and sum(map(len, exp.values())) == len(ins)
+       and not [i for i in exp if g < i < g + 19], sorted(got))
+    # registers: the base never names a probe or dispatch register, nor its neighbour below (pair operands)
+    full = os.popen('cuobjdump -sass %s' % base).read()
+    asm_ = full.split('Function : ttu_one\n', 1)[1].split('Function : ')[0] if full.count('Function : ttu_one\n') == 1 else ''
+    used = {int(x) for x in re.findall(r'\bR(\d+)\b', asm_)}
+    for t in bb:   # TTU operands are read from the instruction fields too (the disassembler need not name them): TTUST Rb, Rc; TTULD Rd, Rd2 (pairs)
+        if low12(t) in (ST, LD):
+            for r in (((W(t) >> (32 if low12(t) == ST else 16)) & 0xff), (W(t) >> 64) & 0xff):
+                if r != 255: used |= {r, r + 1}
+    mine = set(pr) | {rd, rt}
+    clash = sorted(r for r in mine if r in used or r - 1 in used)
+    ru = os.popen('cuobjdump --dump-resource-usage %s' % path).read().split('Function ttu_one:')[1].split('\n')
+    regs = int(ru[1].split('REG:')[1].split()[0]) if 'REG:' in ru[1] else int(next(l for l in ru if 'REG:' in l).split('REG:')[1].split()[0])
+    ok('S12 probe and dispatch registers are unused by the base and inside the declared count', asm_.count('/*') > 20 and not clash and max(mine) + 2 < regs, (clash, regs))
+    hits = [(s[2], off) for s in p.sections for off, b in elf.iter_instructions(p.data, s) if low12(b) in ANY_TTU_OPCODES]
+    if meta['stage'] == 0:
+        ok('S13 stage 0: no TTU instruction anywhere', not hits, len(hits))
+    else:
+        ta = d + nd + (g - d); tb = bpath + keep[g - d]
+        grp = bb[g:g + 19]
+        wanth = [(mb['section'], iv[t + k][0]) for t in (ta, tb) for k in range(19)]
+        ok('S13 stage 1: exactly two copies of the base group (one per path), nowhere else', sorted(hits) == sorted(wanth) and body[ta:ta + 19] == grp and body[tb:tb + 19] == grp, len(hits))
+        n_ = (W(grp[1]) >> 40) & 0x1f
+        ok('S13 each copy: TTUOPEN, FUSE N, N TTU instructions, bit 74 on the last and only there, unpredicated close', low12(grp[0]) == OPEN and low12(grp[1]) == FUSE and n_ == 17
+           and all(low12(b) in (ST, GO, LD) for b in grp[2:]) and [k for k, b in enumerate(grp[2:]) if low12(b) == LD and bit(b, 74)] == [16] and pred(grp[18]) == (7, 0))
+    dec = Decoder(ISASpec.load(sm=89))
+    fails = [i for i in range(bpath + blen) if dec.decode(0, body[i]).n_failed]
+    ok('S14 dispatch, A and the clone decode with 0 failed checks', not fails, fails[:5])
+    for name, good, info in res: print('%-55s %s %s' % (name, 'PASS' if good else 'FAIL', info))
+    allok = all(r[1] for r in res)
+    if allok: open(path + '.checked', 'w').write(sha)
+    print('ALL PASS' if allok else 'FAILED', sha)
+    return allok
+
+
 def check(path):
     meta = json.load(open(path + '.layout.json'))
+    if meta.get('sampled'): return check_sampled(path, meta)
     if 'cctlloop' in meta: return check_cctlloop(path, meta)
     data = open(path, 'rb').read()
     sha = hashlib.sha256(data).hexdigest()
