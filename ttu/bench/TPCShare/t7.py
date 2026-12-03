@@ -1,5 +1,5 @@
 """T7: box heavy against triangle heavy work on the two SMs. Own encoder group."""
-import json, os
+import json, os, sys
 from common import *
 from t3 import T8, res_ok, blocks
 
