@@ -178,3 +178,22 @@ e5be60d6468b  model/diag/FORM_v2.md
 abc3cec59f8d  model/diag/v2_predictions_24.json
 5444c8fb4da9  model/diag/fair_prep.json
 ```
+
+## v2: correction and additions (2026-12-03, appended after the freeze commit 27d6faf; the form, code and hashes above are unchanged)
+
+**Correction.** The text above says v2 was frozen before the corrected comma separated runs existed and calls the nine corrected cells unseen data for this freeze. That is wrong. Triton had run them (predictions c3ebc8c 10:07, run 10:09, results c3df16d 10:11) before the freeze commit (10:20). What does hold, by commit order:
+- v2's form (`model/diag/FORM_v2.md`) was committed at ceadee5, before those runs, and is unchanged.
+- v2's nine values were committed in c3ebc8c (`model/priorworks/predictions_rtnn_comma.md`) before the run, and equal the frozen file's. Those nine v2 numbers are blind.
+- E1 to E6 were written without the results having been read, but after they existed. They are NOT pre-registered and must not be cited as such. For the record: E1, E2, E3, E4, E6 held; E5 missed (v1 predicted over measured is 0.56 on Manuscript K 5).
+
+**Rescore, all 24 cells** (`model/diag/results_v2_rescore_24.md`): v1 mean abs error 380 ms, mean abs ln 3.31, 1 within 2x, r 0.14 (linear), 0.57 (ln). v2: 211 ms, 0.74, 13 within 2x, r 0.985, 0.986.
+
+**Expected behavior on data after these 24 cells** (written knowing all 24; this is the pre-registration that counts from here on). For a new dataset the program reads correctly, RTNN knn search launch, RTX 6000 Ada, K 5, 50, 128:
+- N1: v2 is below the measured time on at least 80 percent of cells.
+- N2: predicted over measured lies in 0.2 to 1.2 on at least 90 percent of cells.
+- N3: about half the cells are within a factor 2 (between 35 and 75 percent); mean abs ln error 0.4 to 1.0.
+- N4: predicted over measured is lower at K 128 than at K 5 on most datasets.
+- N5: v2's mean abs ln error is below v1's.
+These are expectations, not pass marks.
+
+**Known limits, with all 24 cells.** v2 is below the measured time on all 24 (0.21 to 0.95). K 128: 0.21 to 0.51. The K trend holds on the corrected sets from K 5 to K 128 (Gowalla K 50 is the highest of its three, so it is not monotonic). The Mochi limit above stands unchanged. No recorder run has checked the 3D candidate counts of the three corrected sets. Before any blind test: `blind_pipeline.py` and `model/blind_tools` hand the data file to RTNN unchanged, so a space separated file would repeat F604; v2's input rule requires comma separated data and a check that the program loaded the source points.
