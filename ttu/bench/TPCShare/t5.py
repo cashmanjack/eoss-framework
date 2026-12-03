@@ -11,7 +11,8 @@ def flags(N, ns): return ['--smfilter', '--clock', '--gtime', '--regs', '104', '
 
 
 def run(binp, tag, sm, victim, repeat):
-    j = go(binp, tag, ['--warps', '1', '--blocks', str(NSM), '--repeat', str(repeat), '--sms', '%d,%d' % (sm, sm)] + (['--victim', '0:%d' % victim] if victim is not None else []), blocks_ran=1)
+    # 141 blocks, not 142: with the victim on SM 0 the 142nd block wrapped onto SM 2 (two warps there, found in stage 0); at most one block per SM this way
+    j = go(binp, tag, ['--warps', '1', '--blocks', str(NSM - 1), '--repeat', str(repeat), '--sms', '%d,%d' % (sm, sm)] + (['--victim', '0:%d' % victim] if victim is not None else []), blocks_ran=1)
     for l in j['launches']:
         for b in l['per_block']:
             if b['sm'] != sm: sys.exit('STOP wrong SM %s' % j['_file'])
