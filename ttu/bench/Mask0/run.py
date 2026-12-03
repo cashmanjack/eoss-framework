@@ -16,6 +16,7 @@ TOP = '/dev/shm/mask0'
 DUMP = os.path.join(ROOT, 'notes', 'q3', 'ias', 'ias_a.bin')
 PAIRS = [(a, b) for a in (0, 1, 0xff) for b in (0, 1, 0xff)] + [(m, m) for m in (2, 0x0f, 0x80)]
 RAYM = [0xff, 0x0f, 0xf0, 0x00]
+SPLIT = [(0xf0, 0x0f), (0x0f, 0xf0), (0x00, 0xff), (0xff, 0x00)]
 
 
 def gas_words(a, b):
@@ -51,6 +52,17 @@ def build():
                 shutil.copy(f, e)
         T2.sh(['/usr/bin/python3', os.path.join(T2.S3, 'ias_words.py'), DUMP, e + '/words.txt', '--mask', hex(m)])
         print('ias words ray mask %02x: %s' % (m, open(e + '/words.txt').read().strip()))
+    base = open(d + '/rff/words.txt').read().split()
+    for a, b in SPLIT:
+        e = '%s/r%02x%02x' % (d, a, b); os.makedirs(e, exist_ok=True)
+        for f in glob.glob(d + '/*'):
+            if os.path.isfile(f):
+                shutil.copy(f, e)
+        w = [int(x, 16) for x in base]
+        for k in (0, 4):
+            w[k] = (w[k] & 0x00ffffff) | (a << 24); w[k + 2] = (w[k + 2] & 0xff00ffff) | (b << 16)
+        open(e + '/words.txt', 'w').write(' '.join('%08x' % x for x in w) + '\n')
+        print('ias words A=%02x B=%02x: %s' % (a, b, open(e + '/words.txt').read().strip()))
 
 
 def gas(raw, st_, lanes, a, b, geom, scenes):
@@ -72,8 +84,9 @@ def gas(raw, st_, lanes, a, b, geom, scenes):
 
 
 def ias(raw, st_, m, im, geom):
-    o = T2.stamp(raw, 'ias_s%s_r%02x_i%02x_%s' % (st_, m, im, geom))
-    p = subprocess.run([T2.VENV, os.path.join(T2.S3, 'run.py'), '%s/ias/r%02x/ias_s%s' % (TOP, m, st_), 'hit', 'zero', o, '--ias', '--imask', str(im), '--scene', 'tri1', '--warps', '1']
+    tag = m if isinstance(m, str) else '%02x' % m
+    o = T2.stamp(raw, 'ias_s%s_r%s_i%02x_%s' % (st_, tag, im, geom))
+    p = subprocess.run([T2.VENV, os.path.join(T2.S3, 'run.py'), '%s/ias/r%s/ias_s%s' % (TOP, tag, st_), 'hit', 'zero', o, '--ias', '--imask', str(im), '--scene', 'tri1', '--warps', '1']
                        + (['--gopaque'] if geom == 'opaque' else []), capture_output=True, text=True, env=T2.ENV)
     log = p.stdout + p.stderr
     open(o[:-5] + '.log', 'x').write(log)
@@ -84,9 +97,10 @@ def ias(raw, st_, m, im, geom):
         print('IAS stage 0 ok ray %02x inst %02x %s' % (m, im, geom)); return
     r = j['out']
     L = r[0]
-    same = all([x[k] for k in (3, 26, 27, 32, 33, 44, 45)] == [L[k] for k in (3, 26, 27, 32, 33, 44, 45)] for x in r[:32])
-    print('IAS ray %02x inst %02x %-6s: R3 %x, distance word %08x, pair %s, u v %08x %08x, all lanes equal %s' %
-          (m, im, geom, L[3], L[45], 'zero' if not (L[26] or L[27]) else 'non zero', L[32], L[33], same), flush=True)
+    regs = (3, 6, 7, 24, 25, 26, 27)   # IAS group results: R3 hit, R6:R7 distance (R7 the t word), R24:R25 u v, R26:R27 pair (miss: R6, R7, R24, R25 all ones)
+    same = all([x[k] for k in regs] == [L[k] for k in regs] for x in r[:32])
+    print('IAS ray %s inst %02x %-6s: R3 %x, R6 %08x R7 %08x, pair %s, u v %08x %08x, all lanes equal %s' %
+          (m if isinstance(m, str) else '%02x' % m, im, geom, L[3], L[6], L[7], 'zero' if not (L[26] or L[27]) else 'non zero', L[24], L[25], same), flush=True)
 
 
 if __name__ == '__main__':
@@ -98,4 +112,4 @@ if __name__ == '__main__':
         if cmd == 'gas':
             gas(raw, sys.argv[3], int(sys.argv[4]), int(sys.argv[5], 16), int(sys.argv[6], 16), sys.argv[7], sys.argv[8:])
         elif cmd == 'ias':
-            ias(raw, sys.argv[3], int(sys.argv[4], 16), int(sys.argv[5], 16), sys.argv[6])
+            ias(raw, sys.argv[3], sys.argv[4] if len(sys.argv[4]) == 4 else int(sys.argv[4], 16), int(sys.argv[5], 16), sys.argv[6])   # RAYMASK of 4 hex digits = bytes A and B separately

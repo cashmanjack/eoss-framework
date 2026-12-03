@@ -7,3 +7,7 @@ M3 Which byte does it: B = 00 alone (A nonzero) gives candidates; A = 00 alone c
 M4 IAS, matching masks: opaque commits, non opaque candidate; no overlap, including ray mask 00: miss. (80 percent)
 M5 IAS, instance mask 00: miss for every ray mask. (80 percent)
 M6 Never a fault or hang. (95 percent)
+
+## Addendum (written after the single GAS runs, which showed that only byte B matters there, and before any instance level run with A != B)
+Instance mask 0F, opaque and non opaque, (A, B) = (F0, 0F), (0F, F0), (00, FF), (FF, 00).
+M7 Byte A is the one ANDed with the instance mask and byte B only decides commit or candidate: (F0,0F) miss, (0F,F0) hit, (00,FF) miss, (FF,00) hit as a candidate even on opaque. (50 percent; B being the ANDed byte instead, with these four reversed, 35 percent.)
