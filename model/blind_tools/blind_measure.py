@@ -2,7 +2,7 @@
 
     python3 -I model/blind_tools/blind_measure.py NAME --data DATA.csv --rtnn 50=/path/optixNSearch [--rtnn 5=... --rtnn 128=...] [--gpu 1] [--reps 3] [--dry-run] [--no-push] [--no-commit]
 
-Refuses to start unless: the frozen files are unchanged, the newest predictions_*.json of NAME is tracked, unmodified and contained in origin/main, the data
+Refuses to start unless: v2 predictions (blind_predict_v2.py) for the same K and radius are committed and pushed, the frozen files are unchanged, the newest predictions_*.json of NAME is tracked, unmodified and contained in origin/main, the data
 file's hash matches the one in it. RTNN's K is a compile time macro, so one build per K is given with --rtnn K=path; a K without a build is recorded as missing
 (never as a pass). Per run: idle check (nvidia-smi PIDs and utilization, never names), a 2 s warmup process, the program under `timeout -k 2`, SM clock sampled every 50 ms.
 Flags: -sm knn -r <radius from the prediction file> -k K -p 0 -s 0 -m 0 -d 0 (as the F245 pipeline). Writes model/blind/NAME/measured_<ts>.json (never overwritten), commits and pushes it.
@@ -28,6 +28,7 @@ def main():
     P = json.load(open(pf))
     if P['label'] != label: raise SystemExit('label mismatch: prediction is %s, this run is %s' % (P['label'], label))
     if bc.sha12(a.data) != P['data_sha256_12']: raise SystemExit('data file hash differs from the prediction file: refusing')
+    v2 = bc.need_v2(out, label, P['data_sha256_12'], {K: P['pred'][str(K)]['radius'] for K in P['ks']})      # RULE.md revision 2.5
     builds = {}
     for s in a.rtnn: k, p = s.split('=', 1); builds[int(k)] = p
     warm = '/dev/shm/blind_warm'
@@ -53,7 +54,7 @@ def main():
                            all_runs_full_clock=bool(good) and all(x['clock']['full_clock'] for x in good), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
         print('K %d: search compute median %s ms (%d ok runs, full clock %s)' % (K, res[str(K)]['search_ms_median'], len(good), res[str(K)]['all_runs_full_clock']), flush=True)
     os.remove(comma)
-    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of reps',
+    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of reps',
                tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res)
     mj = os.path.join(out, 'measured_%s.json' % ts)
     with open(mj, 'x') as f: json.dump(doc, f, indent=1)

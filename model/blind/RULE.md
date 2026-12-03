@@ -127,3 +127,23 @@ Tool hashes at this revision (first 12 hex digits of sha256; each output file al
 ca2cab327df8  model/blind_tools/blind_measure.py
 d100c93d73ea  model/blind_tools/blind_score.py
 ```
+
+## Revision 2.5 (2026-12-03, tethys, before any new dataset exists): v2 predictions and a density rule; tool additions, no model change
+
+1. `blind_predict_v2.py` commits and pushes model v2's RTNN kNN mode search times (the quantity `blind_measure.py` times, `-sm knn`) at the radius rule of item 1, per K. It checks the v2 hashes in FROZEN.md.
+2. `blind_density.py` commits and pushes one call per cell (dataset, K): **RT beats hubs if (99th percentile / median) of the distance to the Kth other point is below T = 3**, else hubs beats RT; median 0 gives no call. 20,000 points, seed 9, kd tree of the whole file. "RT" is the faster of RTNN and TrueKNN, device scope as F247; "hubs" is CLOVER hubs.
+3. **Where T came from:** chosen on 2026-12-03 from the six sets of F517, at K 50 only (uniform 1M, dragon, Manuscript 1.1 to 1.5, where RT wins; Porto 1M, Gowalla, Glove 3D 5 to 58). Those sets were looked at after their results were known, so they are not a test of the rule. At K 5 and K 128 the same T is applied without any F517 support, and the fair table already holds a likely exception: Glove 3D K 5, an uneven set at K 50, where RT beats hubs.
+4. Order: both run first, before any calibration or measurement of the dataset, and each refuses if a timed file exists. Both measure steps (`blind_measure.py`, `blind_primary.py measure`) refuse without committed and pushed v2 predictions for the same data file, K list and radius.
+5. Not covered: no tool here times CLOVER hubs, so the density calls are not scored automatically and nothing makes a hubs run wait for them. `blind_score.py` scores v1 only; v2 ratios are v2 prediction against `measured_*.json`.
+
+Tool hashes at this revision (replace those of 2.4):
+
+```
+c3e3aa170a3c  model/blind_tools/blind_common.py
+7d4aab8d80f2  model/blind_tools/blind_predict.py
+7a6464b719f4  model/blind_tools/blind_predict_v2.py
+9218de0ace09  model/blind_tools/blind_density.py
+af34f43dde11  model/blind_tools/blind_primary.py
+c6e84bf03129  model/blind_tools/blind_measure.py
+d100c93d73ea  model/blind_tools/blind_score.py
+```
