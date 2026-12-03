@@ -10,6 +10,8 @@
 //       --self     : A is ignored; use the address of our own device function probe_fn
 //                    (a self test: compare against cuobjdump of this binary)
 //       --no-optix : skip the OptiX launch
+//       --down K   : after the first window, read K more windows directly below it (same process, same launch), saved as FILE.1, FILE.2, ...;
+//                    highest first, so a bad address loses only the lower windows
 //       --fnrel OFF: A = fnaddr code address + OFF (signed)
 //       --fn       : A = code address of our kernel fnaddr, read from CUfunction+0x68 (host memory)
 //       --rel OFF  : A = (address of the GAS buffer) + OFF. GPU addresses are randomized per
@@ -83,6 +85,7 @@ static Optix run_optix(const std::string &ptx_path, const char *bvh_out, bool ia
     OX(optixInit());
     OptixDeviceContextOptions co{};
     OX(optixDeviceContextCreate(0, &co, &o.ctx));
+    { unsigned int ser = 0; OX(optixDeviceContextGetProperty(o.ctx, OPTIX_DEVICE_PROPERTY_SHADER_EXECUTION_REORDERING, &ser, sizeof ser)); printf("device SER property %u\n", ser); }
 
     // geometry: one triangle in z = 0 covering the middle of the view
     float3 v[3] = {{-0.5f, -0.5f, 0.f}, {0.5f, -0.5f, 0.f}, {0.f, 0.5f, 0.f}};
@@ -187,7 +190,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: see header of memdump.cu\n"); return 1; }
     std::string mode = argv[1], method = "attr", out, bvh;
-    unsigned long long addr = 0, rel = 0; size_t len = 256; bool self = false, ias = false, optix = true, use_rel = false, fn = false; long long fnrel = 0;
+    unsigned long long addr = 0, rel = 0; size_t len = 256; bool self = false, ias = false, optix = true, use_rel = false, fn = false; long long fnrel = 0; int down = 0;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--method") method = argv[++i];
@@ -201,6 +204,7 @@ int main(int argc, char **argv)
         else if (a == "--fn") fn = true;
         else if (a == "--fnrel") { fn = true; fnrel = strtoll(argv[++i], 0, 0); }
         else if (a == "--no-optix") optix = false;
+        else if (a == "--down") down = atoi(argv[++i]);
         else { fprintf(stderr, "unknown arg %s\n", a.c_str()); return 1; }
     }
     std::string exe = argv[0], dir = exe.substr(0, exe.find_last_of('/') + 1);
@@ -233,20 +237,27 @@ int main(int argc, char **argv)
     printf("reading 0x%zx bytes at 0x%llx by %s\n", len, addr, method.c_str()); fflush(stdout);
     if (method == "attr") { attr(addr); return 0; }
 
-    std::vector<unsigned char> buf(len);
-    if (method == "copy") {
-        CU(cuMemcpyDtoH(buf.data(), (CUdeviceptr)addr, len));
-    } else if (method == "kernel") {
-        unsigned int *d; CK(cudaMalloc(&d, len));
-        readk<<<1, 256>>>((const volatile unsigned int *)addr, d, len / 4);
-        CK(cudaDeviceSynchronize());
-        CK(cudaMemcpy(buf.data(), d, len, cudaMemcpyDeviceToHost));
-    } else { fprintf(stderr, "unknown method\n"); return 1; }
-
-    if (!out.empty()) { FILE *f = fopen(out.c_str(), "wb"); fwrite(buf.data(), 1, len, f); fclose(f); }
-    for (size_t i = 0; i < len && i < 64; i += 16) {
-        unsigned long long lo, hi; memcpy(&lo, &buf[i], 8); memcpy(&hi, &buf[i + 8], 8);
-        printf("  +%04zx %016llx%016llx\n", i, hi, lo);
+    if (down < 0 || down > 3 || (down && (method != "kernel" || out.empty()))) { fprintf(stderr, "--down: 0..3, kernel method with --out\n"); return 1; }
+    for (int w = 0; w <= down; ++w) {
+        const unsigned long long at = addr - (unsigned long long)w * len;
+        const std::string name = w ? out + "." + std::to_string(w) : out;
+        if (!name.empty()) { FILE *x = fopen(name.c_str(), "rb"); if (x) { fprintf(stderr, "refusing to overwrite %s\n", name.c_str()); return 1; } }
+        std::vector<unsigned char> buf(len);
+        if (method == "copy") {
+            CU(cuMemcpyDtoH(buf.data(), (CUdeviceptr)at, len));
+        } else if (method == "kernel") {
+            unsigned int *d; CK(cudaMalloc(&d, len));
+            readk<<<1, 256>>>((const volatile unsigned int *)at, d, len / 4);
+            CK(cudaDeviceSynchronize());
+            CK(cudaMemcpy(buf.data(), d, len, cudaMemcpyDeviceToHost));
+            CK(cudaFree(d));
+        } else { fprintf(stderr, "unknown method\n"); return 1; }
+        if (!name.empty()) { FILE *f = fopen(name.c_str(), "wb"); fwrite(buf.data(), 1, len, f); fclose(f); }
+        if (!w) for (size_t i = 0; i < len && i < 64; i += 16) {
+            unsigned long long lo, hi; memcpy(&lo, &buf[i], 8); memcpy(&hi, &buf[i + 8], 8);
+            printf("  +%04zx %016llx%016llx\n", i, hi, lo);
+        }
+        printf("window %d at 0x%llx read\n", w, at); fflush(stdout);
     }
     printf("read ok\n");
     return 0;
