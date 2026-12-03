@@ -4,7 +4,7 @@
     run.py read RAWDIR          per variant ONE process: OptiX launch, then 64 KB windows at fnaddr-0x10000, -0x20000, -0x30000 (kernel loads). No TTU code of ours.
     run.py analyze RAWDIR       CPU only: decode the windows with the EoSS SM89 Decoder, list every TTU instruction, compare the groups
 Raw windows are NVIDIA code: keep them in notes/ only. File names are timestamped and never overwritten."""
-import glob, hashlib, os, subprocess, sys, time
+import collections, glob, hashlib, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 DUMP = os.path.join(ROOT, 'ttu', 'optix_dump'); TOP = '/dev/shm/ser'
@@ -30,6 +30,7 @@ def build():
 
 def read(raw):
     import gpucfg
+    os.environ.setdefault('TTU_GPU', '1')   # triton rule: GPU 1 only (the first run of 2026-12-03 omitted this and used GPU 0)
     cfg = gpucfg.load()
     os.makedirs(raw, exist_ok=True)
     for v in VARIANTS:
@@ -56,31 +57,30 @@ def analyze(raw):
         for i in range(0, len(data) - 15, 16):
             b = data[i:i + 16]
             d = dec.decode(i, b)
-            if d.mnemonic.upper().startswith('TTU') and not d.n_failed:
-                out.append((i, d.mnemonic, b))
+            if d.mnemonic.upper().startswith('TTU'):   # keep entries with failed decode checks too and count them
+                out.append((i, d.mnemonic, b, d.n_failed))
         return out
 
-    def groups(L):
+    def clusters(L):   # TTU instructions closer than 512 bytes belong to one cluster
         G = []
-        for i, m, b in L:
-            if m.upper().startswith('TTUOPEN'):
+        for x in L:
+            if not G or x[0] - G[-1][-1][0] > 512:
                 G.append([])
-            if G:
-                G[-1].append((i, m, b))
+            G[-1].append(x)
         return G
 
-    def show(name, data, base):
+    def show(name, data, base, full):
         L = ttu(data)
-        print('  %-10s %d TTU instructions' % (name, len(L)))
-        for g in groups(L):
-            blob = b''.join(b for _, _, b in g)
-            print('     group at %#x: %d instructions, span %d bytes, sha %s' % (base + g[0][0], len(g), g[-1][0] + 16 - g[0][0], hashlib.sha256(blob).hexdigest()[:12]))
-        if L and not groups(L):
-            print('     ', sorted({m for _, m, _ in L}))
+        print('  %-9s %d TTU instructions' % (name, len(L)))
+        for g in clusters(L):
+            lo, hi = g[0][0], g[-1][0] + 16
+            c = collections.Counter(m for _, m, _, _ in g)
+            print('     at %#x: %d TTU in %d slots, failed checks on %d, sha(all slots) %s  %s' % (
+                base + lo, len(g), (hi - lo) // 16, sum(1 for x in g if x[3]), hashlib.sha256(data[lo:hi]).hexdigest()[:12], dict(c) if full else ''))
         return L
 
     print('reference (Setup_4 optixTrace dump):')
-    show('setup4', ref, -0x14000)
+    show('setup4', ref, -0x14000, True)
     for v in VARIANTS:
         stems = sorted(glob.glob('%s/%s_2*.bin' % (raw, v)))
         if not stems:
@@ -90,7 +90,7 @@ def analyze(raw):
         for w, f in enumerate([stem, stem + '.1', stem + '.2']):
             if not os.path.exists(f):
                 print('  window %d missing' % w); continue
-            show('window %d' % w, open(f, 'rb').read(), -0x10000 * (w + 1))
+            show('window %d' % w, open(f, 'rb').read(), -0x10000 * (w + 1), True)
 
 
 if __name__ == '__main__':

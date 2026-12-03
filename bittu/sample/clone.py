@@ -149,4 +149,5 @@ if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--base', required=True); a.add_argument('--out', required=True); a.add_argument('--warp', type=int, default=0)
     x = a.parse_args()
+    sys.exit('clone.py: sampled warp timing was dropped on 2026-12-03 (F518, F522). check_seq refuses its builds. Code kept as a record; see model/results_sampled.md.')
     build(x.base, x.out, x.warp)

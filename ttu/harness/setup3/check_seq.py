@@ -260,7 +260,8 @@ def check_sampled(path, meta):
 
 def check(path):
     meta = json.load(open(path + '.layout.json'))
-    if meta.get('sampled'): return check_sampled(path, meta)
+    if meta.get('sampled'):   # sampled warp timing dropped 2026-12-03 (F518, F522): two-copy builds are refused, so run.py cannot launch one
+        print('FAILED: sampled (two-copy) builds were dropped (F518); not runnable'); return False
     if 'cctlloop' in meta: return check_cctlloop(path, meta)
     data = open(path, 'rb').read()
     sha = hashlib.sha256(data).hexdigest()

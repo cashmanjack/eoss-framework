@@ -5,6 +5,7 @@
 Per warp count and scene (depth 1, 2, 3 hit rays, and the miss ray scene par:1024:s): plain build 1 launch, each sampled build 1 launch, then 11 launches (first dropped)
 of plain, clock (truth), each sampled build (sampled warp 0 and the last warp), and the clock build again (A/A). Raw files are timestamped and never overwritten."""
 import json, os, statistics as st, subprocess, sys, time
+if __name__ == '__main__': sys.exit('dropped 2026-12-03 (F518, F522): record only')
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 S3 = ROOT + '/ttu/harness/setup3'; VENV = os.path.expanduser('~/eoss/.venv/bin/python'); PY = '/usr/bin/python3'
 SCENES = [('d1', 'tri1', 'tri:0'), ('d2', 'grid:144', 'tri:72'), ('d3', 'grid:2500', 'tri:1250'), ('miss', 'par:1024:s', 'hit')]

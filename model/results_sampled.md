@@ -42,3 +42,6 @@ sampled warps of every position across launches), and test whether a sampled bui
 ## Predictions
 1 held (results equal, no fault). 2 held (1 warp within 0.7 percent). 3 MISSED (4 warps up to 8.9 percent). 4 MISSED (gate; I gave 45 percent). 5 MISSED. 6 and 9 not run.
 7 MISSED (A/A up to 6.6 percent). 8 held.
+
+## Decision (Jack, 2026-12-03): dropped
+No further work on sampled warp timing. Recorded limitation: BITTU timing is one warp only; multi warp time comes from the uninstrumented kernel's clock. clone.py, run_synth.py and check_seq refuse the two-copy build (the "possible next step" above is not taken).
