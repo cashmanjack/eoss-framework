@@ -147,3 +147,5 @@ af34f43dde11  model/blind_tools/blind_primary.py
 c6e84bf03129  model/blind_tools/blind_measure.py
 d100c93d73ea  model/blind_tools/blind_score.py
 ```
+
+Correction to 2.5, same day, before any v2 prediction file existed: the v2 hash check read the wrong code block of FROZEN.md and refused every run. `blind_common.py` is now `3528088f9c90`.

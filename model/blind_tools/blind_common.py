@@ -116,8 +116,9 @@ def load_check(cmd, cwd, env, points, queries, tmo=600):
 
 # ---------------------------------------------------------------- RULE.md revision 2.5: v2 and density rule predictions, made before any measurement
 def verify_frozen_v2():
-    """The model v2 files (SECOND code block of model/FROZEN.md) must still have their recorded hashes."""
-    block = open(os.path.join(REPO, 'model', 'FROZEN.md')).read().split('```')[3]; checked = []
+    """The model v2 files (the code block of model/FROZEN.md that lists model_v2_rtnn.py) must still have their recorded hashes."""
+    blocks = open(os.path.join(REPO, 'model', 'FROZEN.md')).read().split('```')[1::2]; checked = []
+    block = next((b for b in blocks if 'model/diag/model_v2_rtnn.py' in b), '')
     for line in block.strip().splitlines():
         m = re.fullmatch(r'([0-9a-f]{12})  (\S+)', line.strip())
         if not m: continue
