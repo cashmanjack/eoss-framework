@@ -1,0 +1,573 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v24",
+ "step": "measure",
+ "ts": "20261203T110258",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA GeForce RTX 4090",
+  "driver": "580.178.04",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "24564 MiB",
+  "bus": "00000000:34:00.0",
+  "host": "tethys.ecn.purdue.edu"
+ },
+ "sm": 128,
+ "clk": 2500000000.0,
+ "repo_head": "5d4a957",
+ "rule_sha12": "e9a55078325a",
+ "frozen_files_checked": 8,
+ "tool_sha12": "191adbef5bd6",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "N": 100000,
+ "predictions_file": "model/blind/dry_run_u100000_v24/primary_predictions_20261203T110235.json",
+ "predictions_commit": "5d4a957",
+ "calibration_commit": "18d0b01",
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "rtnn": {
+  "50": {
+   "load_check": {
+    "sorted": {
+     "points": 100000,
+     "queries": 100000,
+     "all_equal": true
+    },
+    "unsorted": {
+     "points": 100000,
+     "queries": 100000,
+     "all_equal": true
+    }
+   },
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.7598,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 0.778747,
+     "kernel_ms": 0.6779
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7542,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 0.794744,
+     "kernel_ms": 0.6922
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7607,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2730,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 0.79085,
+     "kernel_ms": 0.69
+    }
+   ],
+   "median_ms": 0.79085,
+   "full_clock": true,
+   "kernel_sorted_ms": 0.69,
+   "unsorted_runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.6335,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 12,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 14.7495,
+     "kernel_ms": 0.9777
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.6383,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 13,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 14.7612,
+     "kernel_ms": 0.9769
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.6233,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 12,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 14.6782,
+     "kernel_ms": 0.9912
+    }
+   ],
+   "kernel_unsorted_ms": 0.9777
+  }
+ },
+ "trueknn": {
+  "runs": [
+   {
+    "rc": 0,
+    "wall_s": 0.528,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 128 SMs: no error",
+    "clock": {
+     "n": 10,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2715,
+     "median": 2715.0,
+     "max": 2715,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.1976,
+      "f0_cycles": 530517027.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.1894,
+      "f0_cycles": 520628668.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.4065,
+      "f0_cycles": 1438140696.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.6742,
+      "f0_cycles": 6944877642.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.514,
+      "f0_cycles": 393227445.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9817,
+    "f0_cycles_sum": 9827391478.0,
+    "rounds_n": 5
+   },
+   {
+    "rc": 0,
+    "wall_s": 0.5244,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 128 SMs: no error",
+    "clock": {
+     "n": 10,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2715,
+     "median": 2715.0,
+     "max": 2715,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.1956,
+      "f0_cycles": 535498713.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.1905,
+      "f0_cycles": 521738794.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.3994,
+      "f0_cycles": 1439153106.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.6742,
+      "f0_cycles": 6968006309.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.4905,
+      "f0_cycles": 392617059.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9501999999999997,
+    "f0_cycles_sum": 9857013981.0,
+    "rounds_n": 5
+   },
+   {
+    "rc": 0,
+    "wall_s": 0.5344,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 128 SMs: no error",
+    "clock": {
+     "n": 10,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2715,
+     "median": 2715.0,
+     "max": 2715,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.1976,
+      "f0_cycles": 540178872.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.1915,
+      "f0_cycles": 521605795.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.3994,
+      "f0_cycles": 1441267719.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.6824,
+      "f0_cycles": 6977801662.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.5038,
+      "f0_cycles": 392836712.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9747,
+    "f0_cycles_sum": 9873690760.0,
+    "rounds_n": 5
+   }
+  ],
+  "median_ms": 2.9747,
+  "full_clock": true
+ },
+ "arkade": {
+  "device": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.4162,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 0.7648,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4321,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 0.7642,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4292,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 0.767,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 0.7648,
+   "full_clock": true
+  },
+  "pinned": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.4162,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2700,
+      "median": 2700.0,
+      "max": 2700,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 2.1094,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4411,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 9,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2700,
+      "median": 2700,
+      "max": 2700,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 2.142,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4273,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "kernel_ms": 2.1094,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 2.1094,
+   "full_clock": true
+  }
+ },
+ "knn": {
+  "original": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 2.1419,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 42,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 5.455328,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 2.1125,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 41,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2520,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 5.430816,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 2.0871,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 41,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 5.512064,
+     "launches": 5
+    }
+   ],
+   "median_ms": 5.455328,
+   "full_clock": true
+  },
+  "register_heap": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 2.0859,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 41,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 1.506528,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 5.0576,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 100,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2520,
+      "median": 2520.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 1.515232,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 2.0395,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "n": 40,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2520,
+      "median": 2715.0,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "launch_sum_ms": 1.498304,
+     "launches": 5
+    }
+   ],
+   "median_ms": 1.506528,
+   "full_clock": true
+  }
+ }
+}
