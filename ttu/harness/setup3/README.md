@@ -32,3 +32,6 @@ Stage 1 IAS builds have run on hardware (F139, triton); a build is run only afte
     python ../../rehost/r_run.py OUT RAY OUTDIR LABEL --scene box1|box2|boxov:K --aabb --warps 1 [--resume 100]
 
 `--aabb` builds a custom primitive GAS (the box of each scene triangle's vertices; box scenes store lo in vertex a and hi in vertex b). Results and the answer format: model/results_rehost.md.
+
+## Hand built trees (2026-12-03, F520)
+`--aabb --gas-patch F` writes our own nodes and records into the custom primitive GAS before the OptiX reference launch; `--aabb --resume K --cands R` logs every answer of R full traversals. Tools: ttu/bench/Trav_sem.
