@@ -29,3 +29,10 @@ RT: one block on SM 1 (sibling) or SM 2 (other TPC): par:1024:s (68 KB, node res
 Chunk time in SM clocks; "with RT" = chunk entirely inside a launch's global timer window, "alone" = chunk before the first window. L1 hit fraction = probe loads under 150 clocks (a latency proxy; ncu serializes kernels and cannot count hits while both run). The RT side is also timed without the victim.
 Predictions, chunk time ratio with/alone: lat: sibling 68 KB 1.00 to 1.15, sibling 4 MB 1.0 to 1.3; l1: sibling 68 KB 1.05 to 1.4, 4 MB 1.1 to 1.6; dram: sibling 68 KB 0.97 to 1.05, 4 MB 1.0 to 1.15; other TPC 0.95 to 1.05 in every case. Hit fraction of lat and l1 stays at least 0.9 everywhere.
 Rule: RT affects the non RT kernel if its sibling ratio is at least 1.10 while the other TPC ratio is at most 1.05. Its L1 hit rate is affected if the sibling hit fraction is at least 0.05 below alone.
+
+## T5. TTUCCTL on non RT work: GPU part NOT run (needs approval, see model/proposal_ttucctl.md, prediction and rule there). Offline search done.
+
+## T6. Same GPC against different GPC (own encoder group)
+GPC = (SM id / 2) mod 12 (Finding 65), rechecked first with a plain clock64 probe. Same GPC pairs (0, 24), (2, 26); different GPC pairs (0, 2), (0, 4). Measures: (a) par:256:s, 20 warps each; (b) par:16384:s, 4 warps each, one shared BVH; (c) warm then trace (T3a form, par:1024:s): saved fraction of SM 0.
+Predictions: (a) and (b) per SM span within 1.00 to 1.03 of alone for both kinds of pair; (c) saved at most 0.05 for both.
+Rule: a GPC level effect is shown if same GPC and different GPC differ by more than 0.05 in (a) or (b) span ratio, or 0.1 in saved fraction.
