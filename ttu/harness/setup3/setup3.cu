@@ -390,7 +390,7 @@ int main(int argc, char **argv)
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
-    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1"; const char *dump = nullptr;
+    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -439,6 +439,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--sms") && a + 1 < argc) { if (sscanf(argv[++a], "%u,%u", &sm_a, &sm_b) != 2) { fprintf(stderr, "--sms A,B\n"); return 2; } }
         else if (!strcmp(argv[a], "--flush") && a + 1 < argc) flush_mb = atof(argv[++a]);
         else if (!strcmp(argv[a], "--scene") && a + 1 < argc) scene = argv[++a];
+        else if (!strcmp(argv[a], "--scene2") && a + 1 < argc) scene2 = argv[++a];   // TPC sharing study: blocks on SM B (--sms, --smfilter build) trace their own GAS of this scene (a separate build, also when the name equals --scene)
         else if (!strcmp(argv[a], "--dump-gas") && a + 1 < argc) dump = argv[++a];
         else if (!strcmp(argv[a], "--resume") && a + 1 < argc) resume = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--dump-tris") && a + 1 < argc) dump_tris = argv[++a];
@@ -497,9 +498,12 @@ int main(int argc, char **argv)
     OX(optixAccelBuild(ctx, 0, &ao, bis.data(), ng, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0));
     CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
     CUdeviceptr gas2 = 0; OptixTraversableHandle h2 = 0;
-    if (decoy) {   // q18 decoy: one triangle at z = 3, its own GAS
-        const Tri dt{{-0.5f, -0.5f, 3.f}, {0.5f, -0.5f, 3.f}, {0.f, 0.5f, 3.f}}; CUdeviceptr dv; CK(cudaMalloc((void **)&dv, sizeof dt)); CK(cudaMemcpy((void *)dv, &dt, sizeof dt, cudaMemcpyHostToDevice));
-        OptixBuildInput bi2{}; bi2.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES; bi2.triangleArray.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3; bi2.triangleArray.numVertices = 3;
+    const bool s2 = !scene2.empty();
+    if (s2 && (decoy || aabb || ias || sm120 || slim || sm_a == sm_b)) { fprintf(stderr, "--scene2: plain triangle GAS, --sms A,B with A != B\n"); return 2; }
+    if (decoy || s2) {   // q18 decoy: one triangle at z = 3, its own GAS; --scene2: the second scene
+        const Tri dt{{-0.5f, -0.5f, 3.f}, {0.5f, -0.5f, 3.f}, {0.f, 0.5f, 3.f}}; std::vector<Tri> v2{dt}; if (s2) v2 = make_scene(scene2).at(0);
+        CUdeviceptr dv; CK(cudaMalloc((void **)&dv, v2.size() * sizeof(Tri))); CK(cudaMemcpy((void *)dv, v2.data(), v2.size() * sizeof(Tri), cudaMemcpyHostToDevice));
+        OptixBuildInput bi2{}; bi2.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES; bi2.triangleArray.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3; bi2.triangleArray.numVertices = (unsigned)v2.size() * 3;
         bi2.triangleArray.vertexBuffers = &dv; bi2.triangleArray.flags = &gflags; bi2.triangleArray.numSbtRecords = 1;
         OptixAccelBufferSizes bs2{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi2, 1, &bs2)); CUdeviceptr tmp2; CK(cudaMalloc((void **)&tmp2, bs2.tempSizeInBytes)); CK(cudaMalloc((void **)&gas2, bs2.outputSizeInBytes));
         OX(optixAccelBuild(ctx, 0, &ao, &bi2, 1, tmp2, bs2.tempSizeInBytes, gas2, bs2.outputSizeInBytes, &h2, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp2));
@@ -638,7 +642,7 @@ int main(int argc, char **argv)
     if (aabb) { CK(cudaMalloc((void **)&prm.islog, (size_t)NR * 65 * 4)); CK(cudaMemset(prm.islog, 0, (size_t)NR * 65 * 4)); }
     CUdeviceptr dprm; CK(cudaMalloc((void **)&dprm, sizeof prm)); CK(cudaMemcpy((void *)dprm, &prm, sizeof prm, cudaMemcpyHostToDevice));
     unsigned long long inst2[18] = {0}; RefOut ref2{}; unsigned long long root2 = 0, A2 = 0;
-    if (decoy) {   // the decoy handle through the same pipeline first: its own instance node address and root
+    if (decoy || s2) {   // the decoy handle through the same pipeline first: its own instance node address and root
         Params prm2 = prm; prm2.handle = h2; CK(cudaMalloc((void **)&prm2.out, NR * sizeof(RefOut))); CK(cudaMalloc((void **)&prm2.inst, 18 * 8));
         CUdeviceptr dprm2; CK(cudaMalloc((void **)&dprm2, sizeof prm2)); CK(cudaMemcpy((void *)dprm2, &prm2, sizeof prm2, cudaMemcpyHostToDevice));
         OX(optixLaunch(pipe, 0, dprm2, sizeof prm2, &sbt, NR, 1, 1)); CK(cudaDeviceSynchronize());
@@ -678,8 +682,8 @@ int main(int argc, char **argv)
     const unsigned ident[16] = {0, 1, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0};
     bool inst_ok = true; for (int k = 0; k < 16 && !ias; ++k) inst_ok &= (unsigned)inst[1 + k] == ident[k];   // --ias: the node A of a GAS only pipeline is not read
     const unsigned c3_34 = (unsigned)inst[17];
-    if (decoy) {
-        bool ok2 = A2 != 0 && A2 != A && ref2.hit == 1 && (A2 & 0x3f) == 0 && (root2 & 0x7f) == 0 && (unsigned)inst2[17] == 0x00011000u;
+    if (decoy || s2) {
+        bool ok2 = A2 != 0 && A2 != A && (s2 || ref2.hit == 1) && (A2 & 0x3f) == 0 && (root2 & 0x7f) == 0 && (unsigned)inst2[17] == 0x00011000u;
         for (int k = 0; k < 16; ++k) ok2 &= (unsigned)inst2[1 + k] == ident[k];
         { unsigned *dn1, n1[64], n2[64]; CK(cudaMalloc((void **)&dn1, 1024)); copy_node<<<1, 64>>>((const unsigned *)A, dn1, 64); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
           CK(cudaMemcpy(n1, dn1, 256, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(n2, (void *)A2, 256, cudaMemcpyDeviceToHost));
@@ -761,6 +765,7 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < NJ; ++i)
         fprintf(jf, "%s[%.9g,%.9g,%.9g,%.9g,%.9g,%.9g]", i ? "," : "", rays[i].o[0], rays[i].o[1], rays[i].o[2], rays[i].d[0], rays[i].d[1], rays[i].d[2]);
     fprintf(jf, "],\n");
+    if (!scene2.empty()) fprintf(jf, " \"scene2\": \"%s\", \"ref2\": {\"hit\": %u, \"t\": \"%08x\", \"prim\": %u},\n", scene2.c_str(), ref2.hit, fbits(ref2.t), ref2.prim);
     fprintf(jf, " \"warps\": %d, \"flush_mb\": %g, \"fill\": \"%s\",\n \"ref\": [", warps, flush_mb, argv[4]);
     for (unsigned i = 0; i < NJ; ++i)
         fprintf(jf, "%s{\"hit\": %u, \"t\": \"0x%08x\", \"prim\": %u, \"u\": \"0x%08x\", \"v\": \"0x%08x\", \"front\": %u, \"gas_index\": %u}",
@@ -954,6 +959,7 @@ int main(int argc, char **argv)
             R[14] = fbits(y.d[0]); R[15] = fbits(y.d[1]); R[6] = fbits(y.d[2]); R[7] = fbits(y.tmax);     // 0x50 (Rc = R14, Rb = R6); R90 = 0 (P0 true)
         }
         if (decoy) { R[36] = (unsigned)(A2 >> 6); R[37] = ((((unsigned)(A2 >> 32) >> 6) | 0x402800u) & 0x1ffffffu) | 0x2000000u; R[38] = (unsigned)(root2 >> 7); R[39] = ((unsigned)(root2 >> 32) >> 7) | start_flags; }
+        if (s2 && SMOF((unsigned)((i % ((size_t)blocks * LANES)) / LANES)) == sm_b) { R[34] = (unsigned)(A2 >> 6); R[35] = ((((unsigned)(A2 >> 32) >> 6) | 0x402800u) & 0x1ffffffu) | 0x2000000u; R[70] = (unsigned)(root2 >> 7); R[71] = ((unsigned)(root2 >> 32) >> 7) | start_flags; }
         R[18] = sm_a; R[19] = sm_b;   // used only by --smfilter builds
         if (!smset.empty()) { const unsigned bb = (unsigned)((i % ((size_t)blocks * LANES)) / LANES), sm = SMOF(bb); R[18] = R[19] = smset.count(sm) ? sm : 0xffffffffu; }
         if ((int)(i % 32) >= (wact.empty() ? active : wact[(i / 32 % warps) % wact.size()])) {
@@ -1116,6 +1122,8 @@ int main(int argc, char **argv)
                 const unsigned *L0 = &B0[(32 * w) * N];
                 fprintf(jf, "%s[%llu,%llu]", w ? "," : "", u64(L0, 22), u64(L0, 24));
             }
+            fprintf(jf, "], \"res\": [");   // lane 0 of every warp: registers 3 (hit), 32, 33, 44 (prim), 45 (-t)
+            for (int w = 0; w < warps; ++w) { const unsigned *L0 = &B0[(32 * w) * N]; fprintf(jf, "%s[%u,%u,%u,%u,%u]", w ? "," : "", L0[3], L0[32], L0[33], L0[44], L0[45]); }
             fprintf(jf, "]}");
             if (bi == 0) wc0 = wc;
         }

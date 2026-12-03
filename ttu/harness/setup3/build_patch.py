@@ -304,7 +304,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     if emit:   # rehosting (Jack 2026-11-24): the group and the ISETP come from the EoSS encoder (ttu/rehost/emit_group.py), no dump is opened, no OptiX byte is read.
         import inspect
         sg = inspect.signature(build).parameters
-        allowed = {'stage', 'binpath', 'dump', 'out', 'emit', 'clock', 'sync', 'regs', 'max_out', 'barnops', 'gtime', 'preclk', 'compact_out', 'sm'}
+        allowed = {'stage', 'binpath', 'dump', 'out', 'emit', 'clock', 'sync', 'regs', 'max_out', 'barnops', 'gtime', 'preclk', 'compact_out', 'sm', 'sync', 'smfilter', 'sleepb'}   # smfilter, sleepb (TPC sharing study, 2026-12-02): harness instructions only, the group is unchanged
         loc = dict(locals())
         bad = [k for k in sg if k not in allowed and loc[k] != sg[k].default]
         assert not bad and dump is None and sm == 89, '--emit: plain SM89 GAS group only, no dump (offending: %s)' % bad
