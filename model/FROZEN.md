@@ -135,3 +135,46 @@ b56b4450a9c0  notes/q34/raw/rtnn_uni3_ref_ref_full_20261117T161003_2.txt
 
 `model/blind_tools/` (prediction, measurement and scoring scripts) and `model/blind/RULE.md` are written after this file. They contain no model
 constants of their own: the prediction script imports `model_v1_rtnn.py` and only passes SM through.
+
+---
+
+# Model v2, second pre-registered version (frozen 2026-12-03, tethys; alongside v1, which is unchanged)
+
+Frozen BEFORE the corrected comma separated runs of Gowalla, Glove 3D and Manuscript exist (F604). RTNN has never been timed on the 3D versions of these three. Any change to the form or a constant is v3.
+
+## What is frozen
+- Scope: the RTNN knn mode search launch only. Not radius mode, TrueKNN, Arkade, hubs, query sort, geometry build or result copy.
+- Form: `model/diag/FORM_v2.md`, code `model/diag/model_v2_rtnn.py`. Constants 110, 4.9, 1.10, 575, 2.5e9, and 3.7 microseconds per MB (F220). SM count is the only GPU dependent input. All constants were measured before this task; none is fitted on the 24 cells.
+- Input rule: C and N come from the points the program really built. Before a prediction is scored, the data must be in a form the program reads (RTNN: comma separated).
+- Predictions for all 24 cells (v1 and v2, every set read as 3D): `model/diag/v2_predictions_24.json`. Scorer: `model/diag/v2_rescore.py`.
+- Glove 3D caveat: its rebuilt file is not byte identical to triton's (replay mean C differs by 0.8 percent at K 5).
+
+## How v2 was made (so it is not mistaken for a blind model)
+Its shape was chosen after seeing the 24 cells of the old table, and the buffer term was added after seeing the errors. For the five comma separated sets (15 cells) every score is a fit to known data, not a test. The nine corrected cells are the first data it has not seen.
+
+## Expected behavior on the nine corrected cells (written before any such run; these can fail)
+- E1: v2 predicts below the measured time on at least 7 of 9.
+- E2: v2 predicted over measured lies in 0.15 to 1.2 on all 9.
+- E3: v2 is within a factor 2 on 3 to 7 of 9, and its mean absolute ln error is 0.4 to 1.2.
+- E4: in each of the three sets, predicted over measured is lower at K 128 than at K 5.
+- E5: v1 predicted over measured is below 0.5 on all 9.
+- E6: the chain term sets none of the nine predictions.
+
+## Known limits
+- **K 128 under prediction.** On the known cells predicted over measured is 0.21 (dragon), 0.22 (bunny, uniform), 0.31 (3DRoad), 0.43 (Porto) at K 128, and falls from K 5 to K 128. A cost per candidate that grows with K is the untested guess. v2 has no term for it.
+- **Under prediction in general.** All 15 known cells are predicted below measured (0.21 to 0.68). Only 7 of those 15 are within a factor 2.
+- **Mochi.** v2 is not a Mochi model. Its throughput form on Mochi's recorded counts gives 0.034 to 0.050 ms against 0.099 to 0.239 ms measured (2.0 to 4.8 times under), and warp maxima do not close it (F607). Expect any Mochi like launch (about one candidate per query, refitted tree, few queries) to be under predicted by a factor of 2 or more.
+- **Fixed launch costs** are only the 110 cycles and the buffer term; launches near 1 ms are uncertain.
+- No occupancy, warp balance, node or memory term. The 1.10 box factor was 1.01 to 1.11 on the recorder runs.
+- Calibrated on the RTX 6000 Ada times only. No claim for other GPUs.
+
+## Hashes (v2; first 12 hex digits of sha256). The v1 checker reads only the first code block of this file.
+
+```
+eaac8e951be2  model/diag/model_v2_rtnn.py
+e5be60d6468b  model/diag/FORM_v2.md
+8540f5f1818b  model/diag/v2_predict.py
+11d310af848e  model/diag/v2_rescore.py
+abc3cec59f8d  model/diag/v2_predictions_24.json
+5444c8fb4da9  model/diag/fair_prep.json
+```
