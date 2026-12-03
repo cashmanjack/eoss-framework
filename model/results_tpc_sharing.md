@@ -89,3 +89,39 @@ Rule: no dependence of the sibling limit on L1 capacity shown (largest change 0.
 ## What T7 and T8 do and do not separate
 
 Across work kind and L1 size, a sibling pair delivers about one SM. That is what one shared per TPC resource gives. **It does not tell the traversal engine from a shared L1 feed**: a single feed would also give no complementarity (box and triangle data both come through the L1s), and T8 varies L1 capacity, not L1 bandwidth. What is ruled out is narrower: box and triangle work running side by side at full rate on two siblings, and a limit that depends on how much L1 there is. A next step that could decide: count the traversal unit's L1 requests per ray with ncu (works for non admins on triton now) for these scenes and compare with the L1's peak rate.
+
+## T9: L1 traffic of the traversal unit, counted with ncu (F515)
+
+Same builds and miss rays as T7, 20 warps per SM (640 identical rays per SM), ttu_one under ncu. Stage 0 first; hit and miss checks clean under ncu, with and without replay; no fault. Traversal traffic = L1TEX total minus the load/store and texture pipes. Stage 0 (no TTU) leaves exactly zero.
+
+Traversal sectors (32 B) per ray, and the sibling or other TPC aggregate of the same runs (units of one SM):
+
+| Arm | ring:1024 with par:128: sectors per ray | aggregate | ring:2048 with par:256: sectors per ray | aggregate |
+|---|---|---|---|---|
+| solo B | 2.89 | 1 | 2.51 | 1 |
+| solo T | 0.94 | 1 | 2.15 | 1 |
+| sibling BB | 1.89 | 0.86 | 2.27 | 1.06 (0.91 to 1.07) |
+| sibling TT | 0.79 | 1.02 | 2.16 | 1.03 |
+| sibling BT, TB | 3.5, 3.1 | 1.03, 0.93 | 6.0, 7.5 | 1.10, 1.05 |
+| other TPC BB | 2.89 | 2.00 | 2.54 | 2.02 |
+| other TPC TT | 1.00 | 1.98 | 2.18 | 1.98 |
+| other TPC BT, TB | 1.94, 1.81 | 2.00, 2.00 | 2.31, 2.31 | 1.99, 2.02 |
+
+- **The traversal unit hardly touches L1 on these rays.** A pair's whole traversal traffic is 0.2 to 1.3 percent of what one L1 can deliver. A ray visits 7 to 131 nodes but costs under 8 sectors. F95 had seen the same for a one triangle BVH.
+- **Requests per ray: the unit adds nothing to l1tex__t_requests** (total equals the load/store pipe exactly, in every arm). Its traffic shows in sectors and in tag line accesses (0.2 to 1.8 per ray) only. No metric names the unit. Bank reads have no pipe split, so the unit's share was not separated.
+- **L1 load, by the rule.** U (busiest L1, our own loads and stores included, over the traced span): sibling arms 10 to 17 percent, solo and other TPC 17 to 30 percent. Nearly all of it is our harness (including blocks that leave without tracing). All sibling arms are below 50 percent: by the rule fixed beforehand, L1 throughput is unlikely to be what holds the pair to one SM.
+- **Peaks.** Plain kernel: 3.9 sectors and 31 bank reads per cycle per L1. Requests use ncu's own peak (12 per cycle, not reached or checked by us). Our harness exceeds the plain kernel's tag access rate (about 115 percent of it), so that rate is not a peak; it did not enter U.
+- **Sibling mixed pairs fetch more than other TPC mixed pairs** (1.6 to 3 times), so two different trees in one unit evict each other somewhere. The amounts stay tiny. Sibling BB does not fetch more than other TPC BB.
+
+What this does and does not show. It rules out L1 data and tag throughput as the limit **for identical rays**, as long as L1TEX counts all of the unit's traffic through L1. It does not rule out a narrow path between the unit and the L1s that these counters never show as busy, or another shared stage (ray setup, result return). So "engine" here means the per TPC unit with whatever private path and storage it has. Nothing here speaks to divergent rays: F95 measured 82 L1 sectors per ray on random rays, and the feed could matter there.
+
+Predictions: held for U below 50 percent and for no metric naming the unit. Missed: at least 1 sector per node visited (measured 20 to 100 times less); the same sectors per ray alone and paired (sibling BB pair 0 is 35 percent lower, mixed sibling pairs much higher); "highest U for BB". Not measured: the unit's L1 hit rate (I did not collect the load/store pipe's hit counter, so it cannot be subtracted) and the split between the two L1s of a TPC (the busiest L1 numbers are dominated by our own loads and stores).
+
+Harness history, all before any traversal data and recorded as amendments: the first peak kernel was limited by instruction issue and its first rewrite had its loads hoisted out of the loop; request counters need 5 replay passes, so they were collected last, with ncu kernel replay (5 launches of the same checked kernel).
+
+### Two explanations for box + box falling below one SM (not run)
+
+Seen in F513 (0.89, 0.90) and here for pair 0 (0.86); pair 1 gave 1.06 here with a range from 0.91, so the size of the effect is not stable. Both explanations are guesses.
+
+1. **Cost per requester.** The unit pays for moving between the two SMs' work, or splits a fixed buffer by SM, and long node only traversals feel it most. Test: box scene, warps per SM at 1, 2, 5, 10 on both siblings, against one SM with the same total (2, 4, 10, 20). Supports it: the pair is slower than one SM at equal total warps. Against: equal totals take equal time.
+2. **Shared traversal stack or ray storage.** With two SMs resident each ray gets less of it, so deep traversals redo internal node steps; triangle lists need little of it. Test: box scenes with similar node counts but shallow against deep trees (checked by CPU replay), 20 warps, sibling BB. Supports it: the loss grows with the stack depth needed and vanishes for shallow trees. Against: the loss is the same at both depths. L1 sectors need not rise, if the storage is inside the unit.

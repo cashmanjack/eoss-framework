@@ -57,6 +57,7 @@ def main():
     peak = {}
     for r in cal:
         for m, v in r['per_cycle'].items(): peak[m] = max(peak.get(m, 0), v)
+    peak['plain requests'] = peak.get('l1tex__t_requests', 0)
     peak['l1tex__t_requests'] = 12.0   # ncu peak_sustained per L1 (predictions amendment)
     print('peaks per cycle per L1', peak, flush=True)
     base1 = build('base', 1, BASE_FLAGS)
