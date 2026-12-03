@@ -1,5 +1,6 @@
 # Calibrated blind pipeline on the 24 F245 cells (Phase 13, triton GPU 1, 2026-11-18)
 
+**Regenerated 2026-12-03 (F517):** the Gowalla, Glove 3D and Manuscript rows are from reruns on comma separated files that day; the other five datasets from 2026-11-18. Winner truth uses each run's own hubs time.
 Predictions: predictions_phase13.md (commit 915e927), pipeline code commit 3899e81; each dataset went through blind_pipeline.py (commit order: predictions with the calibration numbers, then hubs and the call, then the full RTNN runs; the commits are in git, files in model/blind/f245_*). NOT blind: the F245 numbers are known. Ratio = measured RTNN search compute (median of 3) over predicted launch; inside 0.5 to 2 is a hit. 24 of 24 cells have complete data.
 
 | dataset | K | measured ms | uncal | S 2% | D 2% | S 10% | D 10% | L (post hoc) | ratio uncal | ratio S | ratio D | ratio D 10% | ratio L | cal fixed / meas fixed | hubs | RTNN total | winner | call (S) | right |
@@ -19,32 +20,32 @@ Predictions: predictions_phase13.md (commit 915e927), pipeline code commit 3899e
 | dragon | 5 | 2.887 | 1.57 | 1.49 | 64.2 | 1.5 | 14.2 | 3.01 | 1.84 | 1.94 | 0.045 | 0.203 | 0.959 | 49.3 / 49.3 | 313.3 | 52.2 | RTNN | RTNN | yes |
 | dragon | 50 | 26.180 | 5.32 | 4.72 | 119 | 4.61 | 47 | 30.8 | 4.92 | 5.55 | 0.22 | 0.557 | 0.85 | 48.6 / 49.2 | 392.3 | 75.4 | RTNN | RTNN | yes |
 | dragon | 128 | 136.138 | 11.7 | 9.55 | 503 | 9.55 | 185 | 114 | 11.6 | 14.3 | 0.27 | 0.735 | 1.2 | 48.5 / 43.3 | 479.7 | 179.7 | RTNN | RTNN | yes |
-| Gowalla | 5 | 210.065 | 0.548 | 0.705 | 2e+03 | 0.517 | 501 | 165 | 383 | 298 | 0.105 | 0.419 | 1.27 | 44.7 / 42.0 | 104.9 | 252.1 | hubs | RTNN | no |
-| Gowalla | 50 | 781.174 | 1.73 | 2.5 | 6.05e+03 | 2.06 | 1.73e+03 | 770 | 451 | 312 | 0.129 | 0.451 | 1.01 | 44.7 / 42.3 | 112.3 | 823.4 | hubs | RTNN | no |
-| Gowalla | 128 | 2398.700 | 3.97 | 11.4 | 1.05e+04 | 3.24 | 4.13e+03 | 2.7e+03 | 604 | 211 | 0.229 | 0.581 | 0.889 | 44.7 / 42.3 | 129.9 | 2441.0 | hubs | RTNN | no |
-| Glove 3D | 5 | 1744.900 | 0.558 | 0.519 | 9.79e+03 | 0.958 | 2.45e+03 | 791 | 3.13e+03 | 3.36e+03 | 0.178 | 0.713 | 2.2 | 38.4 / 45.1 | 125.7 | 1789.3 | hubs | RTNN | no |
-| Glove 3D | 50 | 4063.590 | 2.1 | 15.3 | 2.23e+04 | 2.86 | 5.76e+03 | 2.03e+03 | 1.94e+03 | 266 | 0.182 | 0.706 | 2 | 38.1 / 44.8 | 144.0 | 4108.4 | hubs | RTNN | no |
-| Glove 3D | 128 | 8127.040 | 4.74 | 3.84 | 3.04e+04 | 7.77 | 1.01e+04 | 5.51e+03 | 1.71e+03 | 2.12e+03 | 0.268 | 0.807 | 1.48 | 38.2 / 44.1 | 204.0 | 8171.1 | hubs | RTNN | no |
-| Manuscript | 5 | 76.380 | 0.862 | 0.822 | 255 | 1.28 | 122 | 91.9 | 88.6 | 92.9 | 0.3 | 0.627 | 0.831 | 45.9 / 43.5 | 163.8 | 119.7 | RTNN | RTNN | yes |
-| Manuscript | 50 | 305.765 | 2.9 | 2.44 | 1.05e+03 | 2.44 | 467 | 335 | 105 | 125 | 0.29 | 0.655 | 0.913 | 47.9 / 45.1 | 204.6 | 350.9 | hubs | RTNN | no |
-| Manuscript | 128 | 978.222 | 6.08 | 112 | 2.76e+03 | 24.2 | 1.47e+03 | 1.19e+03 | 161 | 8.7 | 0.355 | 0.663 | 0.825 | 47.4 / 44.1 | 244.5 | 1022.4 | hubs | RTNN | no |
+| Gowalla | 5 | 107.831 | 0.548 | 0.553 | 1.84e+03 | 0.538 | 416 | 97.1 | 197 | 195 | 0.0586 | 0.259 | 1.11 | 42.2 / 44.7 | 104.2 | 152.5 | hubs | RTNN | no |
+| Gowalla | 50 | 281.322 | 1.73 | 1.68 | 2.7e+03 | 1.56 | 602 | 134 | 163 | 168 | 0.104 | 0.468 | 2.11 | 42.6 / 44.6 | 111.4 | 325.9 | hubs | RTNN | no |
+| Gowalla | 128 | 831.079 | 3.97 | 3.67 | 3.89e+03 | 3.53 | 1.52e+03 | 983 | 209 | 227 | 0.213 | 0.548 | 0.846 | 42.2 / 35.8 | 134.9 | 866.7 | hubs | RTNN | no |
+| Glove 3D | 5 | 51.743 | 0.558 | 0.522 | 444 | 0.523 | 119 | 45.4 | 92.8 | 99.1 | 0.117 | 0.436 | 1.14 | 43.7 / 41.8 | 121.4 | 93.6 | RTNN | RTNN | yes |
+| Glove 3D | 50 | 687.443 | 2.1 | 1.74 | 3.85e+03 | 1.74 | 1.17e+03 | 565 | 327 | 395 | 0.178 | 0.588 | 1.22 | 43.9 / 41.8 | 153.6 | 729.2 | hubs | RTNN | no |
+| Glove 3D | 128 | 2246.800 | 4.74 | 3.84 | 8.36e+03 | 3.93 | 3.34e+03 | 2.21e+03 | 474 | 585 | 0.269 | 0.673 | 1.02 | 44.0 / 42.0 | 199.4 | 2288.8 | hubs | RTNN | no |
+| Manuscript | 5 | 1.553 | 0.862 | 0.822 | 4.4 | 1.1 | 11.5 | 13.1 | 1.8 | 1.89 | 0.353 | 0.135 | 0.119 | 47.1 / 46.0 | 164.8 | 47.6 | RTNN | RTNN | yes |
+| Manuscript | 50 | 9.543 | 2.9 | 2.68 | 66.6 | 2.44 | 21 | 10.7 | 3.29 | 3.56 | 0.143 | 0.455 | 0.893 | 46.6 / 46.0 | 214.0 | 55.5 | RTNN | RTNN | yes |
+| Manuscript | 128 | 33.655 | 6.08 | 11.5 | 236 | 4.96 | 82.7 | 48.3 | 5.54 | 2.93 | 0.143 | 0.407 | 0.697 | 46.6 / 45.1 | 247.3 | 78.8 | RTNN | RTNN | yes |
 
 Within a factor 2 (hits of cells, median absolute log error, median ratio measured / predicted):
 
-- uncalibrated v1 (F250 form): 1 of 24 inside, median |log| 4.01 (factor 55.0), median ratio 61.36
-- S, 2 percent (pre registered primary): 1 of 24 inside, median |log| 3.12 (factor 22.6), median ratio 22.66
-- D, 2 percent: 0 of 24 inside, median |log| 1.71 (factor 5.6), median ratio 0.18
-- S, 10 percent (diagnostic): 1 of 24 inside, median |log| 3.72 (factor 41.1), median ratio 41.09
-- D, 10 percent (diagnostic): 10 of 24 inside, median |log| 0.73 (factor 2.1), median ratio 0.48
-- L two point extrapolation (post hoc, not pre registered): 18 of 24 inside, median |log| 0.23 (factor 1.3), median ratio 1.17
+- uncalibrated v1 (F250 form): 2 of 24 inside, median |log| 2.71 (factor 15.0), median ratio 15.53
+- S, 2 percent (pre registered primary): 2 of 24 inside, median |log| 2.60 (factor 13.5), median ratio 13.54
+- D, 2 percent: 0 of 24 inside, median |log| 1.98 (factor 7.2), median ratio 0.14
+- S, 10 percent (diagnostic): 2 of 24 inside, median |log| 2.60 (factor 13.5), median ratio 13.54
+- D, 10 percent (diagnostic): 6 of 24 inside, median |log| 0.86 (factor 2.4), median ratio 0.42
+- L two point extrapolation (post hoc, not pre registered): 18 of 24 inside, median |log| 0.21 (factor 1.2), median ratio 1.13
 
-Calibrated fixed part (query sort + point sort + geometry of the 2 percent run) against the measured query sort + geometry of the full run: within 1.5 times in 24 of 24 cells (ratio range 0.85 to 1.25).
-S floor (real build not slower than the stub on the 2 percent subset, cb set to 0) binds in 8 of 24 cells.
+Calibrated fixed part (query sort + point sort + geometry of the 2 percent run) against the measured query sort + geometry of the full run: within 1.5 times in 24 of 24 cells (ratio range 0.94 to 1.25).
+S floor (real build not slower than the stub on the 2 percent subset, cb set to 0) binds in 7 of 24 cells.
 
-Winner (RTNN with sort + geometry + search against hubs, measured in this run): RTNN wins 8 cells, hubs 16; always hubs is right in 16 of 24.
-- call uncalibrated launch + calibrated fixed: right in 14 of 24 cells (wrong: Porto 1M K 50 called RTNN; Porto 1M K 128 called RTNN; Gowalla K 5 called RTNN; Gowalla K 50 called RTNN; Gowalla K 128 called RTNN; Glove 3D K 5 called RTNN; Glove 3D K 50 called RTNN; Glove 3D K 128 called RTNN; Manuscript K 50 called RTNN; Manuscript K 128 called RTNN)
-- call S + calibrated fixed (the pipeline call): right in 14 of 24 cells (wrong: Porto 1M K 50 called RTNN; Porto 1M K 128 called RTNN; Gowalla K 5 called RTNN; Gowalla K 50 called RTNN; Gowalla K 128 called RTNN; Glove 3D K 5 called RTNN; Glove 3D K 50 called RTNN; Glove 3D K 128 called RTNN; Manuscript K 50 called RTNN; Manuscript K 128 called RTNN)
-- call D 2 percent + calibrated fixed: right in 20 of 24 cells (wrong: Porto 1M K 5 called hubs; uniform 1M K 128 called hubs; dragon K 128 called hubs; Manuscript K 5 called hubs)
-- call D 10 percent + calibrated fixed: right in 22 of 24 cells (wrong: Porto 1M K 5 called hubs; Manuscript K 5 called hubs)
+Winner (RTNN with sort + geometry + search against hubs, measured in this run): RTNN wins 11 cells, hubs 13; always hubs is right in 13 of 24.
+- call uncalibrated launch + calibrated fixed: right in 17 of 24 cells (wrong: Porto 1M K 50 called RTNN; Porto 1M K 128 called RTNN; Gowalla K 5 called RTNN; Gowalla K 50 called RTNN; Gowalla K 128 called RTNN; Glove 3D K 50 called RTNN; Glove 3D K 128 called RTNN)
+- call S + calibrated fixed (the pipeline call): right in 17 of 24 cells (wrong: Porto 1M K 50 called RTNN; Porto 1M K 128 called RTNN; Gowalla K 5 called RTNN; Gowalla K 50 called RTNN; Gowalla K 128 called RTNN; Glove 3D K 50 called RTNN; Glove 3D K 128 called RTNN)
+- call D 2 percent + calibrated fixed: right in 19 of 24 cells (wrong: Porto 1M K 5 called hubs; uniform 1M K 128 called hubs; dragon K 128 called hubs; Glove 3D K 5 called hubs; Manuscript K 128 called hubs)
+- call D 10 percent + calibrated fixed: right in 22 of 24 cells (wrong: Porto 1M K 5 called hubs; Glove 3D K 5 called hubs)
 - call L + calibrated fixed (post hoc): right in 24 of 24 cells (wrong: none)
-- call A (S launch only, the old pipeline rule): right in 8 of 24 cells.
+- call A (S launch only, the old pipeline rule): right in 11 of 24 cells.

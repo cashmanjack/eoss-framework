@@ -1,5 +1,7 @@
 # RTNN's own query partitioning (-p 1) in exact mode (-a 0) on the cells where RT lost to hubs (2026-11-18, triton GPU 1, OptiX only, no TTU code)
 
+**2026-12-03 (F517):** the Gowalla, Glove 3D and Manuscript RTNN rows below were run on (x, 0, 0) data (F604) and are invalid. Redone in results_rtnn_comma_tuning.md. Other rows stand.
+
 Predictions: predictions_phase12.md part B (commit 9fcc6c3), written before the run. Same builds, data, radius (F245 r99, the largest search radius) and flags as F245 (-s 0, -m 0) except -p 1 -a 0; RTNN's default automatic batching. Device scope as F247: query sort and partition + geometry + search compute, SUMMED over batches (RTNN prints them per batch; my first parser took the last batch only, found by the batch count and the total search time not adding up, and replaced by notes/q42/part_parse.py before anything was used). Median of 3 runs. Exactness: 5,000 sampled queries per batch against a kd tree built from the batch's own points, weighted by batch size, coincident points excluded (as F245). hubs = F245 (rerun F247 agrees within 5 to 11 percent).
 
 | cell | batches (queries in the first) | unpartitioned RTNN ms (F245) | partitioned ms (sort+partition / geometry / search) | speedup | hubs ms | partitioned / hubs | exact, unpartitioned | exact, partitioned | short lists, partitioned |

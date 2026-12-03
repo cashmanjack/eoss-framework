@@ -1,5 +1,7 @@
 # Optimized RT, kill test: the known callback fixes on RTNN knn mode and TrueKNN (2026-11-18, triton GPU 1, OptiX only, no TTU code)
 
+**2026-12-03 (F517):** the Gowalla, Glove 3D and Manuscript RTNN rows below were run on (x, 0, 0) data (F604) and are invalid. Redone in results_rtnn_comma_tuning.md. Other rows stand.
+
 Predictions: predictions_phase12.md part C (commit 9fcc6c3), written before any run. Device scope as F247, median of 3 runs (TrueKNN: interleaved with the original, one dump pair per dataset).
 
 What was applicable (read from the sources first):
