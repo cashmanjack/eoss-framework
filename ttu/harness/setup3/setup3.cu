@@ -426,7 +426,7 @@ int main(int argc, char **argv)
     const bool random_fill = !strcmp(argv[4], "random");
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
-    const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0;   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
+    const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0; std::string commit = "none";   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
     for (int a = 6; a < argc; ++a) {
@@ -439,6 +439,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--gas-patch") && a + 1 < argc) gas_patch = argv[++a];
         else if (!strcmp(argv[a], "--gas-patch-late") && a + 1 < argc) { gas_patch = argv[++a]; gas_patch_late = true; }   // malformed trees: OptiX only ever traverses the unedited GAS
         else if (!strcmp(argv[a], "--cands") && a + 1 < argc) cands = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--commit") && a + 1 < argc) commit = argv[++a];   // --cands: next query's tmax: none (the ray's) | near (a nearer answer's t) | fix:T (T after the first answer with a hit)
         else if (!strcmp(argv[a], "--imat") && a + 1 < argc) imat = argv[++a];   // --ias (Xform_1): instance object to world transform: id (default) | rz37 | rz90s2 | rx37 | snu
         else if (!strcmp(argv[a], "--imask") && a + 1 < argc) imask = (unsigned)strtoul(argv[++a], nullptr, 0);   // --ias: instance visibility mask (default 255; Mask_1)
         else if (!strcmp(argv[a], "--thrash")) thrash = true;
@@ -1265,9 +1266,11 @@ int main(int argc, char **argv)
     // 0x180 = {R56:R57, R58:R59} and 0x190 = {R60:R61, R70:R71} from the previous TTULD 0x3C0 / 0x3D0.
     // ---- Trav_sem: R full traversals of the same rays; every answer of every lane is logged raw. Next query built exactly as the resume block below builds it for custom primitives (tmax unchanged) ----
     if (cands > 0 && e == cudaSuccess) {
-        if (!aabb || blocks != 1 || warps != 1 || resume <= 0 || outer != 1 || slim || !sched.empty()) { fprintf(stderr, "--cands R: --aabb --resume K, one warp, one block\n"); return 2; }
-        const int W[] = {3, 32, 33, 44, 45, 56, 57, 58, 59, 60, 61, 70, 71};
-        fprintf(jf, ",\n \"cand_words\": [3,32,33,44,45,56,57,58,59,60,61,70,71], \"cands\": [");
+        if (blocks != 1 || warps != 1 || resume <= 0 || outer != 1 || slim || !sched.empty() || (commit != "none" && commit != "near" && commit.rfind("fix:", 0) != 0) || (aabb && commit != "none")) { fprintf(stderr, "--cands R: --resume K, one warp, one block; --commit none|near|fix:T (triangles)\n"); return 2; }
+        std::vector<int> W = {3, 32, 33, 44, 45, 56, 57, 58, 59, 60, 61, 70, 71};
+        if (!aabb) for (int k : {84, 85, 86, 87}) W.push_back(k);   // --clock build: session start and end clocks
+        const float fix_t = commit.rfind("fix:", 0) == 0 ? (float)atof(commit.c_str() + 4) : -1.f;
+        fprintf(jf, ",\n \"cand_stride\": %zu, \"commit\": \"%s\", \"cands\": [", W.size(), commit.c_str());
         for (int rr = 0; rr < cands && e == cudaSuccess; ++rr) {
             std::vector<unsigned> cur = in, o(out.size()), fill(out.size(), 0x77777777u);
             std::vector<int> done(LANES, 0); std::vector<std::vector<unsigned>> log(LANES);
@@ -1287,6 +1290,11 @@ int main(int argc, char **argv)
                     for (int k : W) log[i].push_back(Q[k]);
                     done[i] = (Q[56] | Q[57] | Q[58] | Q[59] | Q[60] | Q[61] | Q[70] | Q[71]) == 0;
                     if (done[i]) { R[17] = R[31] = 0u; continue; }
+                    if (!aabb && Q[3]) {   // triangle answer: t = |R45|; the commit policy sets the next query's tmax (0x50 and 0xD0)
+                        float t, cur_tmax; const unsigned tb = Q[45] & 0x7fffffffu; memcpy(&t, &tb, 4); memcpy(&cur_tmax, &R[17], 4);
+                        if (commit == "near" && t < cur_tmax) R[17] = R[31] = fbits(t);
+                        if (fix_t > 0.f) R[17] = R[31] = fbits(fix_t);
+                    }
                     R[70] = Q[56]; R[71] = Q[57]; R[32] = Q[58]; R[33] = Q[59]; R[44] = Q[60]; R[45] = Q[61]; R[2] = Q[70]; R[3] = Q[71];
                 }
             }
