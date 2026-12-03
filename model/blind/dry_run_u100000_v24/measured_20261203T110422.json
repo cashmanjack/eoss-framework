@@ -1,0 +1,149 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v24",
+ "ts": "20261203T110422",
+ "predictions_file": "model/blind/dry_run_u100000_v24/predictions_20261203T110231.json",
+ "predictions_commit": "ed716fb",
+ "data_sha256_12": "975d87d3548e",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA GeForce RTX 4090",
+  "driver": "580.178.04",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "24564 MiB",
+  "bus": "00000000:34:00.0",
+  "host": "tethys.ecn.purdue.edu"
+ },
+ "quantity": "RTNN time search compute (ms), median of reps",
+ "tool_sha12": "ca2cab327df8",
+ "repo_head": "4195ed2",
+ "rows": {
+  "50": {
+   "load_check": {
+    "points": 100000,
+    "queries": 100000,
+    "all_equal": true
+   },
+   "cmd": "~/thirdparty/div1/rtnn/src/build/bin/optixNSearch -f /dev/shm/blind_u100000_v24_3685648_comma.csv -sm knn -r 0.0640416 -k 50 -p 0 -s 0 -m 0 -d 0",
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.7809,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715
+      ],
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 1.32577,
+     "sort_ms": 33.4555,
+     "geom_ms": 1.05252,
+     "total_ms": 42.2264,
+     "kernel_ms": 1.2257
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7576,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715
+      ],
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 1.35032,
+     "sort_ms": 33.7361,
+     "geom_ms": 1.05889,
+     "total_ms": 42.5577,
+     "kernel_ms": 1.2349
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7586,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA GeForce RTX 4090\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 128 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715,
+       2715
+      ],
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2715,
+      "median": 2715,
+      "max": 2715,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "search_ms": 1.34181,
+     "sort_ms": 33.4618,
+     "geom_ms": 1.04518,
+     "total_ms": 42.2266,
+     "kernel_ms": 1.2401
+    }
+   ],
+   "ok_runs": 3,
+   "search_ms_median": 1.34181,
+   "search_ms_min": 1.32577,
+   "search_ms_max": 1.35032,
+   "all_runs_full_clock": true,
+   "lowest_clock_after_start": 2715
+  }
+ }
+}
