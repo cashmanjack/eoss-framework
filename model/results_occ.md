@@ -46,3 +46,6 @@ O1 held for uniform, MISSED for Porto trajectory (5.0, below 6). O2 held. O3 MIS
 
 ## Limits
 One radius and one query count per input; Porto normalised (float rounding differs from degrees); 128 warps sampled; the heaviest warps, which set Porto's launch time, may not be in the sample; fullness counts lanes, not time.
+
+## Correction (2026-12-04, F548)
+Stage 0 of this study did not complete: it stopped at the third input of the first build and the command hid the exit status, so stage 1 ran without a stage 0 for three of the four builds. The stop was a host comparison bug (inject mode, no CPU reference, capped queries). No fault occurred. With the host fixed all 16 stage 0 cases pass. The numbers above are unchanged.
