@@ -46,7 +46,7 @@ TRACE_REGS = [2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 
 
 
 def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0):
-    assert fix in (0, 1, 2, 3) and (not fix or (inline == 'full' and not trace and not debug and not lane0)) and (fix < 3 or timing), 'fix N: full inline test, no trace/debug/lane0; fix 3 timing builds only'
+    assert fix in (0, 1, 2, 3) and (not fix or (inline in ('full', 'none') and not trace and not debug and not lane0)) and (fix < 3 or timing), 'fix N: full inline test, no trace/debug/lane0; fix 3 timing builds only'
     p = BinaryPatcher(binpath)
     sec = [s for s in p.sections if s[2].endswith('.ttu_one')]
     assert len(sec) == 1

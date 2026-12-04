@@ -59,7 +59,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; bool qpts = false, recpts = false, compact = false; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; bool qpts = false, recpts = false, compact = false, nocpu = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -75,6 +75,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--inject-rounds") && a + 1 < argc) inject_rounds = atoi(argv[++a]);   // inject mode: the stage 0 build runs this many rounds; round 1 sees answer 1, rounds 2.. see answer 2 again
         else if (!strcmp(argv[a], "--recpts")) recpts = true;   // build_rtnn.py --fix 2 or 3: R6:R7 = a point table indexed by record (x, y, z, primitive id)
         else if (!strcmp(argv[a], "--compact")) compact = true;   // build_rtnn.py --fix 3: shared constant record, 12 words per lane in, 68 words per lane out
+        else if (!strcmp(argv[a], "--load-pts") && a + 1 < argc) load_pts = argv[++a];   // points from a comma separated x,y,z file (replaces --pts / --seed); must lie in the unit cube
+        else if (!strcmp(argv[a], "--load-q") && a + 1 < argc) load_q = argv[++a];   // queries from such a file: its first 32 x warps x blocks lines
+        else if (!strcmp(argv[a], "--nocpu")) nocpu = true;   // no CPU grid reference (its cells hold too many points on clustered data): the gate is ours equal to OptiX
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
@@ -92,6 +95,9 @@ int main(int argc, char **argv)
     std::vector<float4> P(npts), Q(TOTAL);
     for (auto &p : P) p = make_float4(U(rng), U(rng), U(rng), 0.f);
     for (auto &q : Q) q = make_float4(U(rng), U(rng), U(rng), 0.f);
+    auto load3 = [](const char *f, std::vector<float4> &v) { FILE *pf = fopen(f, "r"); if (!pf) { fprintf(stderr, "cannot read %s\n", f); exit(2); } v.clear(); float x, y, z; int k; while ((k = fscanf(pf, "%f,%f,%f", &x, &y, &z)) == 3) { if (x < 0 || x > 1 || y < 0 || y > 1 || z < 0 || z > 1) { fprintf(stderr, "%s: point outside the unit cube\n", f); exit(2); } v.push_back(make_float4(x, y, z, 0.f)); } fclose(pf); if (k != EOF || v.empty()) { fprintf(stderr, "%s: bad line\n", f); exit(2); } };
+    if (load_pts) { load3(load_pts, P); npts = (int)P.size(); }
+    if (load_q) { std::vector<float4> L; load3(load_q, L); if (L.size() < TOTAL) { fprintf(stderr, "--load-q: %zu queries, need %u\n", L.size(), TOTAL); return 2; } Q.assign(L.begin(), L.begin() + TOTAL); }
     if (qpts) { if ((size_t)TOTAL > P.size()) { fprintf(stderr, "--qpts: more queries than points\n"); return 2; } for (unsigned i = 0; i < TOTAL; ++i) Q[i] = P[i]; }
     if (pts_file) { FILE *pf = fopen(pts_file, "w"); for (auto &p : P) fprintf(pf, "%.9g,%.9g,%.9g\n", p.x, p.y, p.z); fclose(pf); }
     const bool have_cl = TOTAL <= 16384;   // the OptiX candidate log is kept for small launches only
@@ -157,9 +163,9 @@ int main(int argc, char **argv)
     // ---- CPU reference (same float expression, uniform grid) ----
     const int G = std::max(1, std::min(256, (int)std::floor(1.0 / std::max(r, 1e-4f)))); std::vector<std::vector<int>> cell((size_t)G * G * G);
     auto cidx = [&](float v) { int c = (int)(v * G); return std::min(G - 1, std::max(0, c)); };
-    for (int i = 0; i < npts; ++i) cell[((size_t)cidx(P[i].x) * G + cidx(P[i].y)) * G + cidx(P[i].z)].push_back(i);
+    for (int i = 0; i < npts && !nocpu; ++i) cell[((size_t)cidx(P[i].x) * G + cidx(P[i].y)) * G + cidx(P[i].z)].push_back(i);
     auto cpu_nbrs = [&](unsigned qi, size_t *ambig) {
-        std::vector<unsigned> res; const float4 q = Q[qi]; const int cx = cidx(q.x), cy = cidx(q.y), cz = cidx(q.z); const int span = 1 + (int)std::ceil(r * G);
+        std::vector<unsigned> res; if (nocpu) { for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)qi * 65], 64); ++k) res.push_back(onbr[(size_t)qi * 65 + 1 + k]); std::sort(res.begin(), res.end()); return res; } const float4 q = Q[qi]; const int cx = cidx(q.x), cy = cidx(q.y), cz = cidx(q.z); const int span = 1 + (int)std::ceil(r * G);
         for (int x = std::max(0, cx - span); x <= std::min(G - 1, cx + span); ++x) for (int y = std::max(0, cy - span); y <= std::min(G - 1, cy + span); ++y) for (int z = std::max(0, cz - span); z <= std::min(G - 1, cz + span); ++z)
             for (int i : cell[((size_t)x * G + y) * G + z]) {
                 const float4 p = P[i]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
@@ -263,7 +269,7 @@ int main(int argc, char **argv)
             if (ses[i] != (unsigned)inject_rounds) ++unfinished;
         } else { cpu = cpu_nbrs(i, &ambiguous); }
         expv[i] = cpu;
-        const bool ocap = onbr[(size_t)i * 65] > 64; capped += ocap; ++checked;
+        const bool ocap = onbr[(size_t)i * 65] > 64; capped += ocap; ++checked; if (nocpu && ocap) cpu.resize(onbr[(size_t)i * 65]);   // the CPU stand in carries OptiX's full count
         std::vector<unsigned> a = ours, b = ox, c = cpu; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); std::sort(c.begin(), c.end());
         const bool eq_ob = mode == "inject" ? true : (cnt[i] == onbr[(size_t)i * 65] && a == b), eq_oc = (cnt[i] == cpu.size() || (ocap && cnt[i] > 64)) && (ocap || a == c), eq_xc = mode == "inject" ? true : (onbr[(size_t)i * 65] == cpu.size() && (ocap || b == c));
         if (mode == "inject") { if (!(cnt[i] == cpu.size() && ours == std::vector<unsigned>(cpu.begin(), cpu.begin() + std::min<size_t>(cpu.size(), 64)))) { ++bad_ours_cpu; if (first_bad < 0) first_bad = i; if (bad_ours_cpu <= 12) printf("bad lane %u (warp %u, lane %u, count1 %u): ours cnt %u [%u %u %u ...] expect %zu\n", i, i / 32, i % 32, cnt1[i], cnt[i], a.size() > 0 ? a[0] : 0u, a.size() > 1 ? a[1] : 0u, a.size() > 2 ? a[2] : 0u, cpu.size()); } continue; }

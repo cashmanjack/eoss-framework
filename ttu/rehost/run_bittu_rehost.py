@@ -15,7 +15,7 @@ def main():
     g, n = meta['group_index'], meta['group_len']; gf = '/dev/shm/bittu/group_%s.bin' % meta['sha256'][:8]
     os.makedirs('/dev/shm/bittu', exist_ok=True); open(gf, 'wb').write(b''.join(body[g:g + n]))
     env = dict(os.environ, BITTU_GROUP_FILE=gf, BITTU_GROUP_OFF=hex(16 * g), BITTU_GROUP_LEN=str(n), BITTU_OUT=report)
-    cmd = ['/usr/bin/python3', os.path.join(HERE, 'rtnn_run.py'), binp, os.path.join(ROOT, 'notes', 'rehost'), label] + extra + ['--inject', so]
+    cmd = ['/usr/bin/python3', os.path.join(HERE, 'rtnn_run.py'), binp, os.environ.get('BITTU_RAW', os.path.join(ROOT, 'notes', 'rehost')), label] + extra + ['--inject', so]
     try:
         sys.exit(subprocess.run(cmd, env=env).returncode)
     finally:
