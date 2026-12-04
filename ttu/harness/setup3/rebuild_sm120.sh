@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # pc14 (RTX 5090) SM120 harness rebuild, PREPARE ONLY: builds the stage 0 and stage 1 Latency_1 binaries (clk, twice) into /dev/shm/t9sm120 and runs check_seq on each.
 # Needs /dev/shm/t9sm120/setup3 and setup3_dev.ptx (nvcc -arch=sm_120 ... -lcuda -lnvidia-ml, see README.md) and words.txt (the computed store words, notes/protocol.md SM120).
 # Stage 1 binaries hold NVIDIA code: /dev/shm only, never git, NEVER RUN without Cesar's OK and Jack's approval (run.py refuses them on pc14 anyway: PC14_STAGE0 is stage 0 only, and the driver is not validated for TTU).

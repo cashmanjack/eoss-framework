@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # ncu on the OptiX only builds (no TTU code of ours), RTX 4090 tethys GPU 1. Predictions: model/predictions_4090_batch6.md (commit 25789e1, before any run).
 # usage: ncu_4090_batch6.sh NAME -- command...   (run in the program's directory). Raw csv to notes/ncu4090/ncu_NAME_<ts>.csv (noclobber); SM clock sampled beside it.
 set -C; source ~/cuda128.sh; export LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 TTU_GPU=1 RTNN_DRAM_GB=11.5958 TMPDIR=$HOME/ncutmp

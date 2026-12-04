@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Div_1 runs (tethys GPU 1, OptiX only, no TTU code). Lane histograms: LHOUT=<prefix> (files created with mode x, never overwritten).
 # usage: run_div.sh WORKLOAD REPS MODE   WORKLOAD mochi|knn|rtnn_r05|rtnn_r025|ark_r0112|ark_r005|tk100k|tk400k   MODE probe|plain
 export LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH; export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 RTNN_DRAM_GB=11.5958; source ~/cuda128.sh

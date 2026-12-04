@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Builds liboptixdump.so (LD_PRELOAD loader hook) and libcuptidump.so
 # (CUPTI module dump) next to this script. Needs CUDA_HOME (source ~/cuda128.sh).
 set -e

@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Rebuild /dev/shm/t9 (host, ptx, words) and /dev/shm/t9u (checked t1r builds, soup dumps, replay tables, ray files) for the Unit_3 / lane group / knee runs.
 # Run from the repo root. Stage 0 launches (no TTU instruction) make the GAS dumps; needs an idle GPU (TTU_GPU). Words: the none case, P0 true path.
 set -e; source ~/cuda128.sh; V=~/eoss/.venv/bin/python; S=ttu/harness/setup3

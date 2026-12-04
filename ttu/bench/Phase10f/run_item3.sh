@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Phase 10f item 3 (predictions model/predictions_phase10f.md, committed first): model v1 on the 4090. OptiX only (no TTU code), GPU 1, idle check before every run, SM clock sampled (nvidia-smi, 50 ms) during every run.
 # usage: run_item3.sh REPS    raw to notes/p10f/raw (noclobber, timestamped). Needs /dev/shm/knnr/{orig,reg}/{knn_host,knn.ptx}, u2e5.csv, ark2e5.txt (see notes log) and ~/thirdparty/div1 builds.
 set -C; source ~/cuda128.sh; export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH RTNN_DRAM_GB=11.5958

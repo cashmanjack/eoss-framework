@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Omm_1 matrix: 3 outer repeats in rotating order, then ncu. Raw in notes/omm1 (private).
 export TTU_GPU=1; W=$HOME/eoss/notes/omm1; R=$HOME/eoss/ttu/bench/Omm_1/run.py
 PFX=${PFX:-omm}; BIG=${BIG:-2097152}; NREP=${NREP:-3}

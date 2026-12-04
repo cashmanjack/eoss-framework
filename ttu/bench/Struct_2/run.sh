@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Struct_2 runs (OptiX only). Raw notes/struct2/<tag>_<TS>.json (mode x). usage: run.sh WHAT   WHAT = build | inst | part | ncu
 export LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1; source ~/cuda128.sh
 O=$HOME/eoss/notes/struct2; mkdir -p $O /dev/shm/s2b/nt; B=/dev/shm/s2b; ts() { date +%Y%m%dT%H%M%S; }

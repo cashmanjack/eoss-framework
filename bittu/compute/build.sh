@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Build the BITTU compute mode tool against NVBit (default ~/opt/nvbit-1.8.1) into $1 (default /dev/shm/bittu). CUDA tools must be on PATH (source ~/cuda128.sh).
 set -e
 NVBIT=${NVBIT:-$HOME/opt/nvbit-1.8.1}; OUT=${1:-/dev/shm/bittu}; HERE=$(cd "$(dirname "$0")" && pwd)

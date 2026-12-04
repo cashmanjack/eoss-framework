@@ -9,6 +9,7 @@ import hashlib, json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'config'))
 import gpucfg
+import stagegate
 
 
 def sh(cmd):
@@ -21,6 +22,7 @@ def main():
     chk = build + '.checked'
     if not os.path.exists(chk) or open(chk).read().strip() != sha:
         sys.exit('refused: check_seq.py has not passed on this binary (%s)' % sha)
+    stagegate.require(build)   # stage 1 needs the stage 0 pass marker of this exact file
     meta = json.load(open(build + '.layout.json'))
     print('who:\n' + sh(['who']))
     apps = sh(['nvidia-smi', '--query-compute-apps=pid,name,gpu_uuid', '--format=csv,noheader'])

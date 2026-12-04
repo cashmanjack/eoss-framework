@@ -11,6 +11,7 @@ the chosen GPU, or the driver has no validated TTU group (ttu/config/profiles.js
 import hashlib, os, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'config'))
 import gpucfg  # noqa: E402  (one config per GPU: index, driver, OptiX library, SM count)
+import stagegate  # noqa: E402
 
 
 def smi(*a):
@@ -39,6 +40,7 @@ def main():
     chk = binp + '.checked'
     if not os.path.exists(chk) or open(chk).read().strip() != sha:
         sys.exit('refused: check_seq.py has not passed on this binary (%s)' % sha)
+    stagegate.require(binp)   # stage 1 needs the stage 0 pass marker of this exact file
     cfg = gpucfg.load()   # first idle GPU (TTU_GPU overrides); refuses a driver without a validated TTU group
     if os.environ.get('PC14_STAGE0') or os.environ.get('PC14_TTU_APPROVED'):   # pc14 (RTX 5090, display GPU, driver not validated by the generic list)
         # PC14_STAGE0: stage 0 SM120 builds only. PC14_TTU_APPROVED=cesar_jack_2026-11-19: SM120 stage 0 and 1 builds (Cesar approved TTU runs on this machine, Jack approved stage 1, 2026-11-19).

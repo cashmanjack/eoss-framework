@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # RTNN full against stub on the 4090 (session 7 part B, predictions model/predictions_4090_batch7.md). OptiX only. Plain runs (search compute, KERNEL event) and ncu (optixLaunch kernel duration), interleaved, 3 repetitions. Raw to notes/rtnn_stub4090 (noclobber, timestamped).
 set -C; source ~/cuda128.sh; export LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 TTU_GPU=1 RTNN_DRAM_GB=11.5958 TMPDIR=$HOME/ncutmp
 D=$HOME/thirdparty; O=$HOME/eoss/notes/rtnn_stub4090; mkdir -p $O; ts=$(date +%Y%m%dT%H%M%S); S=$HOME/eoss/ttu/bench/Phase10f/ncu_4090_batch6.sh

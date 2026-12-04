@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Phase 10c: RTNN with the lane probe in four modes, interleaved, REPS rounds. OptiX only (no TTU code). usage: run_cheap.sh REPS   (raw to notes/div1c/raw, noclobber)
 set -C; export LD_LIBRARY_PATH=$HOME/opt/nvoptix-580.178.04:$LD_LIBRARY_PATH; export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 RTNN_DRAM_GB=11.5958; source ~/cuda128.sh
 O=$HOME/eoss/notes/div1c/raw; mkdir -p $O; ts=$(date +%Y%m%dT%H%M%S); D=$HOME/thirdparty/div1

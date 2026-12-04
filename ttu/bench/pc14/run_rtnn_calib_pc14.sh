@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # RTNN real against stub build (callback calibration, model v1 variant S) on the RTX 5090 (pc14). OptiX only. Predictions: model/predictions_5090_batch7.md part 3 (commit 2362bd4).
 # usage: run_rtnn_calib_pc14.sh REPS    raw to notes/pc14_workloads (noclobber, timestamped); gpucheck before every run, timeout -k 2 60, stop at the first failure.
 set -C; P=/scratch/tgrogers-pc14-disk01/cashman3; source $P/cuda128.sh; export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 RTNN_DRAM_GB=11.5958

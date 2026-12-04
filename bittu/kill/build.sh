@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Build the BITTU kill test tool against NVBit (default ~/opt/nvbit-1.8.1) into $1 (default /dev/shm/bittu).
 set -e
 NVBIT=${NVBIT:-$HOME/opt/nvbit-1.8.1}; OUT=${1:-/dev/shm/bittu}; HERE=$(cd "$(dirname "$0")" && pwd)

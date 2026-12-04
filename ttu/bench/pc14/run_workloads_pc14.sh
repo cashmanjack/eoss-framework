@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # model v1 on the RTX 5090 (pc14): OptiX only (no TTU code of ours). Predictions: model/predictions_5090_batch5.md part B (commit a6923fd, before any run).
 # Adapted from ttu/bench/Phase10f/run_item3.sh (paths only). usage: run_workloads_pc14.sh REPS   raw to notes/pc14_workloads (noclobber, timestamped).
 # Builds: /scratch/tgrogers-pc14-disk01/cashman3/thirdparty/div1_sm120 (sm_120 rebuilds from notes/rebuild recipes, outside git). Every run: pc14_gpucheck.sh first, timeout -k 2 60, stop at the first failure.
