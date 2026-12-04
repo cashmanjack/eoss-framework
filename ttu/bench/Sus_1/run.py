@@ -20,7 +20,7 @@ SOUP, TWIN, PAR = 'soup:200000', 'twin:200000', 'par:256:s'
 
 
 def rounds(scene):
-    return 4 if scene == PAR else 64
+    return 64      # (R = 4 gave a 0.23 ms launch on par:256:s: too short)
 
 
 def build():
