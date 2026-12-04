@@ -39,7 +39,7 @@ Candidates are multiples of K per query, summed over round 1 and the fallback. "
 - Q6 held: no setting has a mean total under 10 x K. The closest is Porto K 50, c 3, certificate B, own radius, at 10.1.
 
 ## Reading
-- A query can be certified, soundly and with 8 lookups, but the grid version certifies only about half to four fifths of queries even at c 3 (fallback 18 to 51 percent there).
+- A query can be certified, soundly and with 8 lookups, but the grid version certifies only about half to four fifths of queries even at c 3 (fallback 18 to 50 percent there).
 - The median query is cheap (3 to 20 x K); the mean is not, because uncertified queries are expensive. Medians must not be quoted alone.
 - With the implementable fallback (shared r99 tree) the grid certificate saves 1.7 to 6.7 times against one radius at c 3 (Porto 4.8 to 6.7, Gowalla 1.7 to 2.4), at 76 to 366 x K, and about 1 percent of queries need a third round.
 - A is not a certificate: it is rarely wrong here, but it gives no guarantee, and its false passes are silent.
