@@ -204,6 +204,22 @@ extern "C" __global__ void victim_k(unsigned target, int type, const uint4 *buf,
     if (acc.x == 0x12345678u && p == 0xffffffffu) smout[3] = acc.y;
 }
 
+// Stale after refit test (--refit-mode write-*): the sibling protocol (mode 10). Block on SM `target`: waits for flag1 (the TTU warp finished its first session) by relaxed polling, writes n words (word offset, value) into OUR OWN GAS
+// with relaxed gpu stores, then flag2 by a release store (a memory barrier, no cache invalidate). The values are those OptiX's own update build produced (or the unchanged bytes: control).
+extern "C" __global__ void sib_write(unsigned target, const uint2 *list, unsigned n, unsigned *gas, volatile unsigned *flags, SibStat *st)
+{
+    __shared__ int go;
+    if (threadIdx.x == 0) { go = 0; if (smid_() == target && atomicAdd((unsigned *)&flags[64], 1u) == 0) go = 1; }
+    __syncthreads(); if (!go || threadIdx.x != 0) return;
+    st->sm = smid_(); st->ready = 1; unsigned v = 0; const unsigned long long t = gtimer_();
+    for (;;) { asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(flags) : "memory"); if (v || gtimer_() - t > 3000000000ull) break; }
+    if (v == 0) { st->timedout = 1; return; }   // never write unless the first session is over
+    st->t0 = gtimer_();
+    for (unsigned i = 0; i < n; ++i) asm volatile("st.relaxed.gpu.global.u32 [%0], %1;" :: "l"(gas + list[i].x), "r"(list[i].y) : "memory");
+    st->t1 = gtimer_();
+    asm volatile("st.release.gpu.global.u32 [%0], %1;" :: "l"(flags + 32), "r"(1u) : "memory");
+}
+
 extern "C" __global__ void sib_thrash(unsigned target, const uint4 *buf, unsigned nvec, int passes, volatile unsigned *flags, SibStat *st, unsigned pollns)
 {
     __shared__ int go;
@@ -428,7 +444,7 @@ int main(int argc, char **argv)
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0; std::string commit = "none";   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
-    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr;
+    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -444,7 +460,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--imask") && a + 1 < argc) imask = (unsigned)strtoul(argv[++a], nullptr, 0);   // --ias: instance visibility mask (default 255; Mask_1)
         else if (!strcmp(argv[a], "--thrash")) thrash = true;
         else if (!strcmp(argv[a], "--thrash-gas")) thrash_gas = true;
-        else if (!strcmp(argv[a], "--sibling") && a + 1 < argc) { if (sscanf(argv[++a], "%d:%d:%d:%u:%u", &sib_sm, &sib_kb, &sib_passes, &sib_poll, &sib_mode) < 3 || sib_mode > 9 || sib_sm < 0 || sib_kb < 1 || sib_passes < 0) { fprintf(stderr, "--sibling SM:KB:PASSES[:POLLNS]\n"); return 2; } }   // q20: needs build_patch --sibling --smfilter and --sms A,A (the block that lands on SM A runs, the others leave)
+        else if (!strcmp(argv[a], "--sibling") && a + 1 < argc) { if (sscanf(argv[++a], "%d:%d:%d:%u:%u", &sib_sm, &sib_kb, &sib_passes, &sib_poll, &sib_mode) < 3 || sib_mode > 10 || sib_sm < 0 || sib_kb < 1 || sib_passes < 0) { fprintf(stderr, "--sibling SM:KB:PASSES[:POLLNS]\n"); return 2; } }   // q20: needs build_patch --sibling --smfilter and --sms A,A (the block that lands on SM A runs, the others leave)
         else if (!strcmp(argv[a], "--thrash-near")) thrash_near = true;   // (with --thrash) words 26, 27 = a 64 KB buffer allocated right after the GAS (same 2 MB chunk if it prints so): warms the translation of the BVH page, no BVH line
         else if (!strcmp(argv[a], "--tlbflush") && a + 1 < argc) tlbpages = (size_t)atoll(argv[++a]);   // q18: before every timed launch (after --flush) touch one line in each of P 2 MB pages of a P x 2 MB buffer
         else if (!strcmp(argv[a], "--thrash-node")) thrash_node = true;   // q18 (with --thrash): lane 31 loads the OptiX instance node line (address A) instead of GAS line 31
@@ -499,11 +515,15 @@ int main(int argc, char **argv)
             if (*end == ':') start_flags = (unsigned)strtoul(end + 1, &end, 16);
             if (*end || start_off < 0 || (start_off & 0x7f) || (start_flags & 0xffu)) { fprintf(stderr, "--start OFF[:FLAGS], OFF 128 byte aligned, FLAGS low byte 0\n"); return 2; }
         }
+        else if (!strcmp(argv[a], "--refit") && a + 1 < argc) refit = argv[++a];   // z:DZ | x:DX (every vertex moved along that axis); the GAS is built with ALLOW_UPDATE
+        else if (!strcmp(argv[a], "--refit-mode") && a + 1 < argc) refit_mode = argv[++a];   // apply (update before everything: the fresh reference) | mid (OptiX update in place before launch 1) | write-all | write-node | write-leaf | write-same (with --sibling SM:4:0:0:10)
         else { fprintf(stderr, "unknown option %s\n", argv[a]); return 2; }
     }
     if ((!sched.empty() && sched != "inplace" && sched != "compact" && sched != "regroup") || active < 1 || active > 32 || (idle != "mask" && idle != "tmax0" && idle != "tneg" && idle != "empty") || passes < 1 || passes > 8 || repeat < 1 || repeat > 100 || warps < 1 || warps > MAXW || blocks < 1 || blocks > 1024 || flush_mb < 0 || flush_mb > 4096) {
         fprintf(stderr, "bad option value\n"); return 2;
     }
+    if (!refit.empty() && (aabb || ias || (refit.rfind("z:", 0) != 0 && refit.rfind("x:", 0) != 0) || (refit_mode != "apply" && refit_mode != "mid" && refit_mode != "write-all" && refit_mode != "write-node" && refit_mode != "write-leaf" && refit_mode != "write-same"))) { fprintf(stderr, "--refit z:DZ|x:DX --refit-mode apply|mid|write-all|write-node|write-leaf|write-same (triangles)\n"); return 2; }
+    if ((sib_mode == 10) != (refit_mode.rfind("write-", 0) == 0)) { fprintf(stderr, "--sibling mode 10 and --refit-mode write-* go together\n"); return 2; }
     unsigned words[8];
     { std::istringstream ws(read_file(argv[2])); for (auto &w : words) ws >> std::hex >> w; }
     { cudaFuncAttributes fa; CK(cudaFuncGetAttributes(&fa, ttu_one));
@@ -534,13 +554,40 @@ int main(int argc, char **argv)
         }
     }
     if (dump_tris) { FILE *f = fopen(dump_tris, "wb"); fwrite(all.data(), sizeof(Tri), all.size(), f); fclose(f); }
-    OptixAccelBuildOptions ao{}; ao.buildFlags = OPTIX_BUILD_FLAG_NONE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
+    OptixAccelBuildOptions ao{}; ao.buildFlags = refit.empty() ? OPTIX_BUILD_FLAG_NONE : OPTIX_BUILD_FLAG_ALLOW_UPDATE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
     OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, bis.data(), ng, &bs));
     CUdeviceptr tmp, gas, nearbuf = 0; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes)); CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes));
     if (thrash_near) { CK(cudaMalloc((void **)&nearbuf, 65536)); CK(cudaMemset((void *)nearbuf, 0, 65536)); printf("near buffer 0x%llx gas 0x%llx same 2MB chunk: %d\n", (unsigned long long)nearbuf, (unsigned long long)gas, (int)((nearbuf >> 21) == (gas >> 21))); }
     OptixTraversableHandle h;
     OX(optixAccelBuild(ctx, 0, &ao, bis.data(), ng, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0));
     CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+    std::vector<unsigned> gasA, gasB; std::vector<uint2> wlist; size_t refit_diff[3] = {0, 0, 0};
+    auto refit_update = [&]() {   // OptiX's own update build, in place, with every vertex moved
+        const float d = (float)atof(refit.c_str() + 2); const int axis = refit[0] == 'z' ? 2 : 0;
+        for (unsigned g = 0; g < ng; ++g) { std::vector<Tri> v = geoms[g]; for (Tri &t : v) { (&t.a.x)[axis] += d; (&t.b.x)[axis] += d; (&t.c.x)[axis] += d; }
+            CK(cudaMemcpy((void *)dverts[g], v.data(), v.size() * sizeof(Tri), cudaMemcpyHostToDevice)); }
+        OptixAccelBuildOptions au = ao; au.operation = OPTIX_BUILD_OPERATION_UPDATE; CUdeviceptr ut; CK(cudaMalloc((void **)&ut, bs.tempUpdateSizeInBytes ? bs.tempUpdateSizeInBytes : 8));
+        OptixTraversableHandle hu = 0; OX(optixAccelBuild(ctx, 0, &au, bis.data(), ng, ut, bs.tempUpdateSizeInBytes, gas, bs.outputSizeInBytes, &hu, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)ut));
+        if (hu != h) { fprintf(stderr, "refit changed the handle\n"); exit(2); }
+    };
+    if (!refit.empty()) {
+        const size_t nw = bs.outputSizeInBytes / 4; gasA.resize(nw); gasB.resize(nw);
+        CK(cudaMemcpy(gasA.data(), (void *)gas, nw * 4, cudaMemcpyDeviceToHost));
+        refit_update(); CK(cudaMemcpy(gasB.data(), (void *)gas, nw * 4, cudaMemcpyDeviceToHost));
+        unsigned long long leaf_off = 0, root_off = 0; memcpy(&leaf_off, &gasA[0x10 / 4], 8); memcpy(&root_off, &gasA[0x20 / 4], 8);
+        for (size_t w = 0; w < nw; ++w) if (gasA[w] != gasB[w]) {
+            const int reg = w * 4 < root_off ? 0 : w * 4 < leaf_off ? 1 : 2;   // header | nodes | leaf section
+            ++refit_diff[reg];
+            if (refit_mode == "write-all" || (refit_mode == "write-node" && reg == 1) || (refit_mode == "write-leaf" && reg == 2)) wlist.push_back(make_uint2((unsigned)w, gasB[w]));
+            if (refit_mode == "write-same") wlist.push_back(make_uint2((unsigned)w, gasA[w]));
+        }
+        printf("refit %s: differing words header %zu, nodes %zu, leaf section %zu (root 0x%llx leaf 0x%llx size %zu); mode %s, %zu words to write\n", refit.c_str(), refit_diff[0], refit_diff[1], refit_diff[2], root_off, leaf_off, nw * 4, refit_mode.c_str(), wlist.size());
+        if (refit_mode != "apply") {   // back to the original bytes (and vertices)
+            CK(cudaMemcpy((void *)gas, gasA.data(), nw * 4, cudaMemcpyHostToDevice)); CK(cudaDeviceSynchronize());
+            for (unsigned g = 0; g < ng; ++g) CK(cudaMemcpy((void *)dverts[g], geoms[g].data(), geoms[g].size() * sizeof(Tri), cudaMemcpyHostToDevice));
+        }
+        if (refit_mode.rfind("write-", 0) == 0 && (wlist.empty() || wlist.size() > 100000)) { fprintf(stderr, "refit: nothing to write or too much\n"); return 2; }
+    }
     CUdeviceptr gas2 = 0; OptixTraversableHandle h2 = 0;
     const bool s2 = !scene2.empty();
     if (s2 && (decoy || aabb || ias || sm120 || slim || sm_a == sm_b)) { fprintf(stderr, "--scene2: plain triangle GAS, --sms A,B with A != B\n"); return 2; }
@@ -1055,6 +1102,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < TOTAL; ++i) { in[i * N + 26] = (unsigned)(unsigned long long)sib_flags; in[i * N + 27] = (unsigned)((unsigned long long)sib_flags >> 32); }
         printf("sibling: target SM %d, thrash %d KB x %d passes, flags %p\n", sib_sm, sib_kb, sib_passes, (void *)sib_flags);
     }
+    uint2 *dwlist = nullptr; if (!wlist.empty()) { CK(cudaMalloc((void **)&dwlist, wlist.size() * 8)); CK(cudaMemcpy(dwlist, wlist.data(), wlist.size() * 8, cudaMemcpyHostToDevice)); }
     unsigned *din, *dout, *sink; uint4 *fbuf = nullptr; size_t fn = (size_t)(flush_mb * 1048576.0) / sizeof(uint4);
     CK(cudaMalloc((void **)&din, in.size() * 4)); CK(cudaMalloc((void **)&dout, out.size() * 4)); CK(cudaMalloc((void **)&sink, 4));
     CK(cudaMemcpy(din, in.data(), in.size() * 4, cudaMemcpyHostToDevice));
@@ -1120,10 +1168,12 @@ int main(int argc, char **argv)
         if (tlbpages) { tlb_touch<<<NSM, 256>>>(tbig, tlbpages, sink); CK(cudaGetLastError()); }
         if (tcarve >= 0 && it == 0) CK(cudaFuncSetAttribute(ttu_one, cudaFuncAttributePreferredSharedMemoryCarveout, tcarve));
         if (smem && it == 0) CK(cudaFuncSetAttribute(ttu_one, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
+        if (sib_mode == 10) { CK(cudaMemcpy((void *)gas, gasA.data(), gasA.size() * 4, cudaMemcpyHostToDevice)); CK(cudaDeviceSynchronize()); }   // every launch starts from the original bytes
         if (sib_sm >= 0) {   // reset the flags, start the plain block on the target SM, wait until it is resident (it then spins on flag1), then launch the TTU warp
             CK(cudaMemset(sib_flags, 0, 4096)); CK(cudaDeviceSynchronize());
             memset((void *)sib_st, 0, sizeof(SibStat));
             if (sib_mode == 5) { /* q22 (h): no plain block; the second TTU block (build_patch --sibccctl, --sms A,B --blocks NSM) is the sibling */ }
+            else if (sib_mode == 10) sib_write<<<NSM, 32, 0, ssib>>>((unsigned)sib_sm, dwlist, (unsigned)wlist.size(), (unsigned *)gas, sib_flags, sib_st_d);
             else if (sib_mode >= 8) sib_own<<<NSM, 128, 0, ssib>>>((unsigned)sib_sm, sib_mode, getenv("SIB_DNS") ? strtoull(getenv("SIB_DNS"), 0, 10) : 100000ull, sib_buf, (unsigned)((size_t)sib_kb * 1024 / sizeof(uint4)), sib_flags, sib_st_d);
             else if (sib_mode >= 6) sib_l1<<<NSM, 128, 0, ssib>>>((unsigned)sib_sm, sib_mode, getenv("SIB_DNS") ? strtoull(getenv("SIB_DNS"), 0, 10) : 100000ull, sib_buf, (unsigned)((size_t)sib_kb * 1024 / sizeof(uint4)), sib_flags, sib_st_d);
             else if (sib_mode) sib_fence<<<NSM, 384, 0, ssib>>>((unsigned)sib_sm, sib_mode, getenv("SIB_WAITNS") ? strtoull(getenv("SIB_WAITNS"), 0, 10) : 8000000ull, sib_flags, sib_st_d, getenv("SIB_SM2") ? atoi(getenv("SIB_SM2")) : -1);
@@ -1133,6 +1183,7 @@ int main(int argc, char **argv)
             if (sib_mode != 5 && !(sib_st->ready && (!getenv("SIB_SM2") || sib_st->ready2))) { fprintf(stderr, "--sibling: no block landed on SM %d, ttu_one not launched\n", sib_sm); return 3; }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));   // the other thrash blocks have left their SMs
         }
+        if (refit_mode == "mid" && it == 1) refit_update();
         const unsigned long long c_before = csample(); const unsigned long long lat_b[2] = {clat_s, clat_n}; const double w_before = now_s();
         CK(cudaEventRecord(ev_a));
         ttu_one<<<blocks, LANES, smem>>>(din, dout);
