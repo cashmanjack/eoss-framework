@@ -143,7 +143,8 @@ def read(raw):
         t = tree(name, True)
         g, root_off = int(j['gas'], 16) & 0xffffffff, int(j['root_off'], 16)
         order, par, slot, recs = *RM.index(t), trees.compile_tree(t)[1]
-        want = list(range(len(recs)))   # slot order
+        m = re.fullmatch(r'e(\d+)', name)
+        want = list(range(int(m[1]) if m else len(recs)))   # slot order; e<K>: only the entered children hold hit leaves
         w = j['cands'][0]['lanes'][0]
         A = [w[i:i + 13] for i in range(0, len(w), 13)]
         got, rows = [], []
