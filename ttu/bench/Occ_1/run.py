@@ -52,7 +52,7 @@ def invoke(build, label, extra, tolerate=False, inject=None):
     cmd = [VENV, RE + '/rtnn_run.py', build, RAW, label] + extra
     env = ENV
     if inject:
-        cmd = ['/usr/bin/python3', RE + '/run_bittu_rehost.py', build, TOP + '/bittu/bittu.so', inject, label] + extra
+        cmd = [VENV, RE + '/run_bittu_rehost.py', build, TOP + '/bittu/bittu.so', inject, label] + extra
         env = dict(ENV, BITTU_RAW=RAW, BITTU_PRINT='2000000000')
     p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
     m = re.search(r'raw file (\S+)', p.stdout)
@@ -181,10 +181,21 @@ def analyze():
         within = sum((s + 31) // 32 for s in S.values())
         queue = sum((sum(s for (w2, _), s in S.items() if w2 == w) + 31) // 32 for w in warps)
         runs = [c for v in rec.values() for _, c, _ in v if c]
+        # queue drained inside the loop by the lanes still traversing (A of them): drain A entries whenever at least A are pending; the rest after the loop by all 32
+        act_q = 0; maxpend_loop = 0; per_warp = []; desc = []
+        for w in warps:
+            pend = 0; mx = 0
+            for k in sorted(k for w2, k in rec if w2 == w):
+                A = len(rec[(w, k)]); pend += S[(w, k)]; mx = max(mx, pend)
+                while pend >= A: pend -= A; act_q += 1
+            act_q += (pend + 31) // 32; maxpend_loop = max(maxpend_loop, mx)
+            per_warp.append(sum(S[key] for key in S if key[0] == w))
+            desc.append(sum(L[key] for key in L if key[0] == w))
         mask_ok = all(bin(v[0][2]).count('1') == len(v) for v in rec.values())
         print('%-12s warps %d, warp iterations %d (mask agrees with records: %s)' % (inp, len(warps), iters, mask_ok))
         print('   lanes active per session %.1f of 32; lanes with candidates %.1f; candidates per lane run mean %.2f p50 %.0f p99 %.0f max %d' % (act / iters, sum(L.values()) / iters, np.mean(runs), np.median(runs), np.percentile(runs, 99), max(runs)))
         print('   distance test: %.1f candidates per session, %.1f inner iterations; lanes per iteration %.2f of 32 (fullness %.3f)' % (tot_s / iters, tot_m / iters, tot_s / tot_m, tot_s / (32 * tot_m)))
+        print('   queue drained by the active lanes only: %d (%.3f of now), most pending at once %d; candidates per warp mean %.0f max %d; runs (descriptors) per warp mean %.0f max %d' % (act_q, act_q / tot_m, maxpend_loop, np.mean(per_warp), max(per_warp), np.mean(desc), max(desc)))
         print('   inner iterations: now %d; shared within a session %d (%.2f of now); per warp queue across sessions %d (%.3f of now)' % (tot_m, within, within / tot_m, queue, queue / tot_m))
     for inp in INPUTS:
         v = {}
