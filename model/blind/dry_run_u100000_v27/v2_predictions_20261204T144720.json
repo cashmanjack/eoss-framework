@@ -1,0 +1,28 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v27",
+ "ts": "20261204T144720",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "N": 100000,
+ "ks": [
+  50
+ ],
+ "sm": 142,
+ "clk": 2500000000.0,
+ "model": "model v2 (model/FROZEN.md), RTNN kNN mode search time",
+ "frozen_v2_files_checked": 6,
+ "rule_sha12": "ac640b25b5d1",
+ "repo_head": "02ddd86",
+ "tool_sha12": "7a6464b719f4",
+ "pred": {
+  "50": {
+   "radius": 0.0640416,
+   "ms": 0.397745,
+   "thr_ms": 0.323745,
+   "chain_ms": 0.069552,
+   "buf_ms": 0.074,
+   "mean_C": 191.91
+  }
+ }
+}
