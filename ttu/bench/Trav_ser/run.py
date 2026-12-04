@@ -39,7 +39,7 @@ def read(raw):
             sys.exit('GPU in use; not running')
         stem = os.path.join(raw, '%s_%s' % (v, time.strftime('%Y%m%dT%H%M%S')))
         p = subprocess.run(['timeout', '-k', '2', '30', os.path.join(TOP, v, 'memdump'), 'read', '--fnrel', '-0x10000', '--method', 'kernel', '--len', '65536',
-                            '--down', '2', '--out', stem + '.bin'], env=cfg.env(), capture_output=True, text=True)
+                            '--down', '3', '--out', stem + '.bin'], env=cfg.env(), capture_output=True, text=True)
         open(stem + '.log', 'x').write(p.stdout + p.stderr + 'exit %d\n' % p.returncode)
         print(v, 'GPU', cfg.index, 'exit', p.returncode)
         print('\n'.join(l for l in (p.stdout + p.stderr).splitlines() if not l.startswith('  +')))
@@ -87,7 +87,7 @@ def analyze(raw):
             continue
         stem = stems[-1]
         print(v, os.path.basename(stem))
-        for w, f in enumerate([stem, stem + '.1', stem + '.2']):
+        for w, f in enumerate([stem, stem + '.1', stem + '.2', stem + '.3']):
             if not os.path.exists(f):
                 print('  window %d missing' % w); continue
             show('window %d' % w, open(f, 'rb').read(), -0x10000 * (w + 1), True)
