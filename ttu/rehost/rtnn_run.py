@@ -37,7 +37,15 @@ def main():
     open(gasf, 'x').close(); extra = extra + ['--dump-gas', gasf]   # the GAS of every scene we run is saved (private)
     if '--inject' in extra:   # an NVBit tool (BITTU), as in setup3/run.py; BITTU_* settings come from the caller's environment
         i = extra.index('--inject'); env['CUDA_INJECTION64_PATH'] = os.path.abspath(extra[i + 1]); del extra[i:i + 2]
-    cmd = ['timeout', '-k', '2', '30', build, os.path.join(d, 'rtnn_dev.ptx'), os.path.join(d, 'words.txt'), out] + extra
+    ncu = []
+    if '--ncu' in extra:   # Nsight Compute around the checked binary, as ttu/harness/setup3/run.py (same timeout, caches and clocks left alone): --ncu METRICS --ncu-out CSV [--ncu-kernel NAME]
+        i = extra.index('--ncu'); metrics = extra[i + 1]; del extra[i:i + 2]
+        i = extra.index('--ncu-out'); csvf = extra[i + 1]; del extra[i:i + 2]
+        kern = 'ttu_one'
+        if '--ncu-kernel' in extra:
+            i = extra.index('--ncu-kernel'); kern = extra[i + 1]; del extra[i:i + 2]
+        ncu = [os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', kern, '--cache-control', 'none', '--clock-control', 'none', '--metrics', metrics, '--csv', '--page', 'raw', '--log-file', csvf]
+    cmd = ['timeout', '-k', '2', '30'] + ncu + [build, os.path.join(d, 'rtnn_dev.ptx'), os.path.join(d, 'words.txt'), out] + extra
     print('sha256', sha, '| stage', meta['stage'], '| rounds', meta['rounds'], '| inline', meta['inline'], '|', ' '.join(extra))
     r = subprocess.run(cmd, env=env)
     print('exit', r.returncode, '| raw file', out)
