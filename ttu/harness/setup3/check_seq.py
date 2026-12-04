@@ -622,7 +622,7 @@ def check(path):
                meta['inline'] == 'full' and inr is not None and len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and [fb(body[i], 32) for i in qs] == list(QD)
                and [pred(body[i]) for i in qs] == [(p, 0) for p in QPR] and all(((W(body[i]) >> 40) & 0xffffff) == 0 and inr[0] <= i < inr[1] for i in qs), (qs, [fb(body[i], 24) for i in qs]))
             ok('L4q quad: each address pair is written only by MOV low, R116 (inside the inner loop, before its store) and MOV high, R117 (before the loop)',
-               len(lo_w) == 4 and len(hi_w) == 4 and len(wr) == 8 and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
+               len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and len(lo_w) == 4 and len(hi_w) == 4 and len(wr) == 8 and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
                and all(same(body[i], AS.mov(rd_(body[i]), 117)) and i < top for i in hi_w), (lo_w, hi_w, wr))
         ok('L4 stores: all through the out pointer R4 at slots 0..95, except the neighbour stores (one, [R116], predicated @P6, offset 0, in a full inline test; none through R116 in a quad build, see L4q) and, in a trace build only, 22 unpredicated stores [R18 + 4k] k < 22 inside the loop',
            all(fb(body[i], 24) in (4, 116, 18) + (QA if quad else ()) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' and not quad else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
