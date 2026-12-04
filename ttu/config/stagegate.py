@@ -11,7 +11,7 @@ Markers: notes/stagepass/<sha256 of the stage 1 file>.json (private). A marker i
     stagegate.py show S1"""
 import hashlib, json, os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
-sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, 'ttu', 'harness', 'setup3'))
+sys.path.insert(0, os.path.dirname(ROOT)); sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "ttu", "harness", "setup3"))   # the repo root is the eoss package
 MARKS = os.path.join(ROOT, 'notes', 'stagepass')
 
 
@@ -36,7 +36,7 @@ def twin_problem(s0, s1):
     from check_seq import TTU
     from eoss.binary.patcher import BinaryPatcher
     from eoss.binary import elf
-    from eoss.binary import ctrl
+    from eoss.enc import control as ctrl
     if meta(s0).get('stage') != 0 or meta(s1).get('stage') != 1: return 'layouts do not say stage 0 and stage 1'
     if not checked(s0) or not checked(s1): return 'check_seq has not passed on both files'
     a, b = open(s0, 'rb').read(), open(s1, 'rb').read()

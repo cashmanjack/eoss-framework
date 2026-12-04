@@ -32,8 +32,9 @@ extern "C" __global__ void __intersection__is()
     const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
     const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));        // the same operations in the same order as the rehosted kernel's inline test
     if (d2 <= params.r2) {
-        const unsigned c = params.nbr[i * 65];
-        if (c < 64) params.nbr[i * 65 + 1 + c] = prim;
-        params.nbr[i * 65] = c + 1;
+        const size_t o = (size_t)i * (params.cap + 1);
+        const unsigned c = params.nbr[o];
+        if (c < params.cap) params.nbr[o + 1 + c] = prim;
+        params.nbr[o] = c + 1;
     }
 }

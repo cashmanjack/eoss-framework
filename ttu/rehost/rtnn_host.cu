@@ -59,7 +59,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -79,6 +79,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--load-q") && a + 1 < argc) load_q = argv[++a];   // queries from such a file: its first 32 x warps x blocks lines
         else if (!strcmp(argv[a], "--nocpu")) nocpu = true;   // no CPU grid reference (its cells hold too many points on clustered data): the gate is ours equal to OptiX
         else if (!strcmp(argv[a], "--quad")) quad = true;   // build_rtnn.py --quad (with --recpts --compact): point table padded by 3 entries, out record 72 words
+        else if (!strcmp(argv[a], "--cap") && a + 1 < argc) cap = (unsigned)atoi(argv[++a]);   // build_rtnn.py --cap N: neighbour ids stored per query (ours and OptiX), with --compact
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
@@ -88,7 +89,9 @@ int main(int argc, char **argv)
     if (compact && (!stats_only && !optix_only)) { fprintf(stderr, "--compact needs --stats-only\n"); return 2; }
     if (compact && (!recpts || trace || serial)) { fprintf(stderr, "--compact: with --recpts, no --trace, no --serial\n"); return 2; }
     if (quad && !compact) { fprintf(stderr, "--quad needs --compact\n"); return 2; }
-    const unsigned OW = quad ? 72 : 68;   // words per lane of a compact out record
+    if (cap < 64 || (cap != 64 && (!compact && !optix_only))) { fprintf(stderr, "--cap: at least 64, with --compact\n"); return 2; }
+    const unsigned OW = cap + (quad ? 8 : 4);   // words per lane of a compact out record
+    const size_t S = (size_t)cap + 1;           // words per query of the OptiX neighbour buffer
     if (warps < 1 || warps > 16 || blocks < 1 || blocks > 4096 || repeat < 1 || repeat > 100 || npts < 1 || (mode != "real" && mode != "inject")) { fprintf(stderr, "bad option value\n"); return 2; }
     const unsigned LANES = 32u * warps, TOTAL = LANES * blocks;
     unsigned words[8]; { std::istringstream ws(read_file(argv[2])); for (auto &w : words) ws >> std::hex >> w; }
@@ -136,18 +139,18 @@ int main(int argc, char **argv)
     CUdeviceptr drec; CK(cudaMalloc((void **)&drec, sizeof rec)); CK(cudaMemcpy((void *)drec, rec, sizeof rec, cudaMemcpyHostToDevice));
     OptixShaderBindingTable sbt{}; sbt.raygenRecord = drec; sbt.missRecordBase = drec + sizeof(Rec); sbt.missRecordStrideInBytes = sizeof(Rec); sbt.missRecordCount = 1;
     sbt.hitgroupRecordBase = drec + 2 * sizeof(Rec); sbt.hitgroupRecordStrideInBytes = sizeof(Rec); sbt.hitgroupRecordCount = 1;
-    RParams prm{}; prm.q = dQ; prm.pts = dP; prm.r2 = r2; prm.n = TOTAL; prm.handle = h;
-    prm.candlog = nullptr; if (have_cl) { CK(cudaMalloc((void **)&prm.candlog, (size_t)TOTAL * 256 * 4)); CK(cudaMemset(prm.candlog, 0, (size_t)TOTAL * 256 * 4)); } CK(cudaMalloc((void **)&prm.nbr, (size_t)TOTAL * 65 * 4)); CK(cudaMalloc((void **)&prm.ncand, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&prm.inst, 18 * 8));
-    CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * 65 * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaMemset(prm.inst, 0, 18 * 8));
+    RParams prm{}; prm.q = dQ; prm.pts = dP; prm.r2 = r2; prm.n = TOTAL; prm.handle = h; prm.cap = cap;
+    prm.candlog = nullptr; if (have_cl) { CK(cudaMalloc((void **)&prm.candlog, (size_t)TOTAL * 256 * 4)); CK(cudaMemset(prm.candlog, 0, (size_t)TOTAL * 256 * 4)); } CK(cudaMalloc((void **)&prm.nbr, (size_t)TOTAL * S * 4)); CK(cudaMalloc((void **)&prm.ncand, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&prm.inst, 18 * 8));
+    CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * S * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaMemset(prm.inst, 0, 18 * 8));
     CUdeviceptr dprm; CK(cudaMalloc((void **)&dprm, sizeof prm)); CK(cudaMemcpy((void *)dprm, &prm, sizeof prm, cudaMemcpyHostToDevice));
     OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, TOTAL, 1, 1)); CK(cudaDeviceSynchronize());
-    std::vector<unsigned> onbr((size_t)TOTAL * 65), oncand(TOTAL); unsigned long long inst[18];
+    std::vector<unsigned> onbr((size_t)TOTAL * S), oncand(TOTAL); unsigned long long inst[18];
     std::vector<unsigned> ocl(have_cl ? (size_t)TOTAL * 256 : 1); if (have_cl) CK(cudaMemcpy(ocl.data(), prm.candlog, ocl.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(onbr.data(), prm.nbr, onbr.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(oncand.data(), prm.ncand, TOTAL * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
     std::vector<float> optix_ms;
     if (orep > 0) {
         cudaEvent_t a0, a1; CK(cudaEventCreate(&a0)); CK(cudaEventCreate(&a1));
         for (int k = 0; k < orep; ++k) {
-            CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * 65 * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaDeviceSynchronize());
+            CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * S * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaDeviceSynchronize());
             CK(cudaEventRecord(a0)); OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, TOTAL, 1, 1)); CK(cudaEventRecord(a1)); CK(cudaEventSynchronize(a1));
             float ms; CK(cudaEventElapsedTime(&ms, a0, a1)); optix_ms.push_back(ms);
         }
@@ -168,7 +171,7 @@ int main(int argc, char **argv)
     auto cidx = [&](float v) { int c = (int)(v * G); return std::min(G - 1, std::max(0, c)); };
     for (int i = 0; i < npts && !nocpu; ++i) cell[((size_t)cidx(P[i].x) * G + cidx(P[i].y)) * G + cidx(P[i].z)].push_back(i);
     auto cpu_nbrs = [&](unsigned qi, size_t *ambig) {
-        std::vector<unsigned> res; if (nocpu) { for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)qi * 65], 64); ++k) res.push_back(onbr[(size_t)qi * 65 + 1 + k]); std::sort(res.begin(), res.end()); return res; } const float4 q = Q[qi]; const int cx = cidx(q.x), cy = cidx(q.y), cz = cidx(q.z); const int span = 1 + (int)std::ceil(r * G);
+        std::vector<unsigned> res; if (nocpu) { for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)qi * S], cap); ++k) res.push_back(onbr[(size_t)qi * S + 1 + k]); std::sort(res.begin(), res.end()); return res; } const float4 q = Q[qi]; const int cx = cidx(q.x), cy = cidx(q.y), cz = cidx(q.z); const int span = 1 + (int)std::ceil(r * G);
         for (int x = std::max(0, cx - span); x <= std::min(G - 1, cx + span); ++x) for (int y = std::max(0, cy - span); y <= std::min(G - 1, cy + span); ++y) for (int z = std::max(0, cz - span); z <= std::min(G - 1, cz + span); ++z)
             for (int i : cell[((size_t)x * G + y) * G + z]) {
                 const float4 p = P[i]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
@@ -179,7 +182,7 @@ int main(int argc, char **argv)
     };
     if (!inst_ok || !c3_ok || !handle_ok || !align_ok) { fprintf(stderr, "check failed, ttu_one not launched\n"); return 3; }
     FILE *jf = fopen(argv[3], "w");
-    size_t onb_total = 0, ocand_total = 0; for (unsigned i = 0; i < TOTAL; ++i) { onb_total += onbr[(size_t)i * 65]; ocand_total += oncand[i]; }
+    size_t onb_total = 0, ocand_total = 0; for (unsigned i = 0; i < TOTAL; ++i) { onb_total += onbr[(size_t)i * S]; ocand_total += oncand[i]; }
     fprintf(jf, "{\n \"mode\": \"%s\", \"pts\": %d, \"r\": %.9g, \"seed\": %u, \"queries\": %u, \"blocks\": %d, \"warps\": %d, \"gas\": \"0x%llx\", \"gas_size\": %zu, \"rec_off\": %u, \"c3_34\": \"0x%08x\",\n",
             mode.c_str(), npts, r, seed, TOTAL, blocks, warps, (unsigned long long)gas, (size_t)bs.outputSizeInBytes, rec_off, c3_34);
     fprintf(jf, " \"optix_ms\": [");
@@ -189,10 +192,11 @@ int main(int argc, char **argv)
     // ---- register image ----
     const size_t IMG = (size_t)TOTAL * N;
     const size_t TRW = trace ? (size_t)TOTAL * 2048 : 0;   // trace words (8 KB per lane)
-    unsigned *dout = dalloc_lo32<unsigned>(IMG + TRW), *din; CK(cudaMalloc((void **)&din, IMG * 4));
+    const size_t ONW = compact ? std::max(IMG, (size_t)TOTAL * OW) : IMG;   // out words: a compact record is OW words per lane, more than N when --cap > 88 (stage 0 caught the old IMG size, 2026-12-04)
+    unsigned *dout = dalloc_lo32<unsigned>(ONW + TRW), *din; CK(cudaMalloc((void **)&din, IMG * 4));
     unsigned long long *drecs = nullptr; std::vector<unsigned> fake_prim(TOTAL, 0);
     unsigned *dr = nullptr; if (mode == "inject") { dr = dalloc_lo32<unsigned>((size_t)TOTAL * 256); }   // 2 runs of up to 64 records (2 words each) per lane
-    std::vector<unsigned> in(IMG, 0), outv(IMG + TRW, 0x77777777u);
+    std::vector<unsigned> in(IMG, 0), outv(ONW + TRW, 0x77777777u);
     const unsigned long long st0 = root; const unsigned start_flags = 0x2484000u;
     static const unsigned CNTS[7] = {1, 2, 3, 8, 17, 31, 63}; std::vector<std::vector<unsigned>> fake_run(TOTAL), fake_run2(TOTAL); std::vector<unsigned> cnt1(TOTAL, 0), cnt2(TOTAL, 0);
     // inject: lane i gets answer 1 for CNTS[i % 7] records in round 1 and answer 2 (CNTS[(i / 7 + 3) % 7] records, the next consecutive run) in every later round
@@ -241,28 +245,28 @@ int main(int argc, char **argv)
         CK(cudaMemcpy(din, cin.data(), cin.size() * 4, cudaMemcpyHostToDevice));
     } else CK(cudaMemcpy(din, in.data(), IMG * 4, cudaMemcpyHostToDevice));
     // the kernel adds to the out pointer in 32 bits (neighbour cursor): refuse a window that crosses 4 GB
-    if ((((unsigned long long)dout) & 0xffffffffull) + (IMG + TRW) * 4 >= 0x100000000ull) { fprintf(stderr, "out buffer straddles a 4 GB boundary\n"); return 2; }
+    if ((((unsigned long long)dout) & 0xffffffffull) + (ONW + TRW) * 4 >= 0x100000000ull) { fprintf(stderr, "out buffer straddles a 4 GB boundary\n"); return 2; }
     cudaEvent_t e0, e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1)); std::vector<float> ttu_ms; cudaError_t e = cudaSuccess;
     for (int it = 0; it < repeat && e == cudaSuccess; ++it) {
-        std::vector<unsigned> fill(IMG + TRW, 0x77777777u); CK(cudaMemcpy(dout, fill.data(), (IMG + TRW) * 4, cudaMemcpyHostToDevice));
+        std::vector<unsigned> fill(ONW + TRW, 0x77777777u); CK(cudaMemcpy(dout, fill.data(), (ONW + TRW) * 4, cudaMemcpyHostToDevice));
         CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0));
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
     }
-    if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (IMG + TRW) * 4, cudaMemcpyDeviceToHost));
+    if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (ONW + TRW) * 4, cudaMemcpyDeviceToHost));
     fprintf(jf, ",\n \"ttu_status\": \"%s\", \"ttu_ms\": [", cudaGetErrorString(e));
     for (size_t k = 0; k < ttu_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", ttu_ms[k]);
     fprintf(jf, "]");
     // ---- compare ----
-    size_t bad_ours_optix = 0, bad_ours_cpu = 0, bad_optix_cpu = 0, ambiguous = 0, unfinished = 0, capped = 0, checked = 0, same_order = 0, ses_eq_cand = 0, ses_cand_p1 = 0, ses_other = 0; long long first_bad = -1;
+    size_t bad_ours_optix = 0, bad_ours_cpu = 0, bad_optix_cpu = 0, ambiguous = 0, unfinished = 0, capped = 0, checked = 0, same_order = 0, ses_eq_cand = 0, ses_cand_p1 = 0, ses_other = 0; long long first_bad = -1; unsigned maxnb = 0;
     std::vector<unsigned> ses(TOTAL), cnt(TOTAL), sess_cyc(TOTAL), tot_cyc(TOTAL), left(TOTAL); std::vector<std::vector<unsigned>> expv(TOTAL);
     for (unsigned i = 0; i < TOTAL && e == cudaSuccess; ++i) {
         const unsigned *O = &outv[(size_t)i * (compact ? OW : N)];
         cnt[i] = O[compact ? 0 : 6]; ses[i] = O[compact ? 1 : 7]; sess_cyc[i] = compact ? 0 : O[9] - O[8]; tot_cyc[i] = compact ? 0 : O[11] - O[10]; left[i] = O[compact ? 2 : 13];
-        std::vector<unsigned> ours; for (unsigned k = 0; k < std::min<unsigned>(cnt[i], 64); ++k) ours.push_back(O[(compact ? 3 : 16) + k]);
-        std::vector<unsigned> ox; for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)i * 65], 64); ++k) ox.push_back(onbr[(size_t)i * 65 + 1 + k]);
+        std::vector<unsigned> ours; for (unsigned k = 0; k < std::min<unsigned>(cnt[i], cap); ++k) ours.push_back(O[(compact ? 3 : 16) + k]);
+        std::vector<unsigned> ox; for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)i * S], cap); ++k) ox.push_back(onbr[(size_t)i * S + 1 + k]);
         std::vector<unsigned> cpu;
         if (mode == "inject") {   // expected: the fake candidate's primitive, if within r (same expression)
             auto inside = [&](unsigned pp) { const float4 p = P[pp], q = Q[i]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; return fmaf(dz, dz, fmaf(dy, dy, dx * dx)) <= r2; };
@@ -272,10 +276,10 @@ int main(int argc, char **argv)
             if (ses[i] != (unsigned)inject_rounds) ++unfinished;
         } else { cpu = cpu_nbrs(i, &ambiguous); }
         expv[i] = cpu;
-        const bool ocap = onbr[(size_t)i * 65] > 64; capped += ocap; ++checked; if (nocpu && ocap && mode != "inject") cpu.resize(onbr[(size_t)i * 65]);   // the CPU stand in carries OptiX's full count
+        const bool ocap = onbr[(size_t)i * S] > cap; maxnb = std::max(maxnb, onbr[(size_t)i * S]); capped += ocap; ++checked; if (nocpu && ocap && mode != "inject") cpu.resize(onbr[(size_t)i * S]);   // the CPU stand in carries OptiX's full count
         std::vector<unsigned> a = ours, b = ox, c = cpu; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); std::sort(c.begin(), c.end());
-        const bool eq_ob = mode == "inject" ? true : (cnt[i] == onbr[(size_t)i * 65] && a == b), eq_oc = (cnt[i] == cpu.size() || (ocap && cnt[i] > 64)) && (ocap || a == c), eq_xc = mode == "inject" ? true : (onbr[(size_t)i * 65] == cpu.size() && (ocap || b == c));
-        if (mode == "inject") { if (!(cnt[i] == cpu.size() && ours == std::vector<unsigned>(cpu.begin(), cpu.begin() + std::min<size_t>(cpu.size(), 64)))) { ++bad_ours_cpu; if (first_bad < 0) first_bad = i; if (bad_ours_cpu <= 12) printf("bad lane %u (warp %u, lane %u, count1 %u): ours cnt %u [%u %u %u ...] expect %zu\n", i, i / 32, i % 32, cnt1[i], cnt[i], a.size() > 0 ? a[0] : 0u, a.size() > 1 ? a[1] : 0u, a.size() > 2 ? a[2] : 0u, cpu.size()); } continue; }
+        const bool eq_ob = mode == "inject" ? true : (cnt[i] == onbr[(size_t)i * S] && a == b), eq_oc = (cnt[i] == cpu.size() || (ocap && cnt[i] > cap)) && (ocap || a == c), eq_xc = mode == "inject" ? true : (onbr[(size_t)i * S] == cpu.size() && (ocap || b == c));
+        if (mode == "inject") { if (!(cnt[i] == cpu.size() && ours == std::vector<unsigned>(cpu.begin(), cpu.begin() + std::min<size_t>(cpu.size(), cap)))) { ++bad_ours_cpu; if (first_bad < 0) first_bad = i; if (bad_ours_cpu <= 12) printf("bad lane %u (warp %u, lane %u, count1 %u): ours cnt %u [%u %u %u ...] expect %zu\n", i, i / 32, i % 32, cnt1[i], cnt[i], a.size() > 0 ? a[0] : 0u, a.size() > 1 ? a[1] : 0u, a.size() > 2 ? a[2] : 0u, cpu.size()); } continue; }
         bad_ours_optix += !eq_ob; bad_ours_cpu += !eq_oc; bad_optix_cpu += !eq_xc; if ((!eq_ob || !eq_oc) && first_bad < 0) first_bad = i;
         same_order += (ours == ox);
         if (ses[i] == oncand[i]) ++ses_eq_cand; else if (ses[i] == oncand[i] + 1) ++ses_cand_p1; else ++ses_other;
@@ -287,7 +291,7 @@ int main(int argc, char **argv)
     for (unsigned w = 0; w < TOTAL / 32 && e == cudaSuccess; ++w) { unsigned mx = 0, sm = 0; for (int l = 0; l < 32; ++l) { mx = std::max(mx, ses[w * 32 + l]); sm += ses[w * 32 + l]; } sum_eff_num += sm; sum_eff_den += 32.0 * mx; }
     fprintf(jf, ",\n \"checked\": %zu, \"bad_ours_vs_optix\": %zu, \"bad_ours_vs_cpu\": %zu, \"bad_optix_vs_cpu\": %zu, \"ambiguous_boundary_pairs\": %zu, \"capped_queries\": %zu, \"unfinished\": %zu, \"first_bad\": %lld,\n",
             checked, bad_ours_optix, bad_ours_cpu, bad_optix_cpu, ambiguous, capped, unfinished, first_bad);
-    fprintf(jf, " \"order_equal\": %zu, \"sessions_eq_candidates\": %zu, \"sessions_eq_candidates_plus1\": %zu, \"sessions_other\": %zu,\n", same_order, ses_eq_cand, ses_cand_p1, ses_other);
+    fprintf(jf, " \"cap\": %u, \"max_neighbours\": %u, \"order_equal\": %zu, \"sessions_eq_candidates\": %zu, \"sessions_eq_candidates_plus1\": %zu, \"sessions_other\": %zu,\n", cap, maxnb, same_order, ses_eq_cand, ses_cand_p1, ses_other);
     fprintf(jf, " \"mean_sessions\": %.6f, \"sessions_p50\": %u, \"sessions_p90\": %u, \"sessions_max\": %u, \"lane_efficiency\": %.6f, \"mean_neighbours\": %.6f,\n",
             sum_ses / TOTAL, pct(ses, 0.5), pct(ses, 0.9), pct(ses, 1.0), sum_eff_den > 0 ? sum_eff_num / sum_eff_den : 0.0, (double)onb_total / TOTAL);
     fprintf(jf, " \"loop_cycles_mean\": %.1f, \"loop_cycles_p50\": %u, \"loop_cycles_p90\": %u, \"session_cycles_mean\": %.1f, \"session_cycles_p50\": %u, \"session_cycles_p90\": %u",
@@ -295,10 +299,10 @@ int main(int argc, char **argv)
     if (!stats_only) {   // per lane detail for the first 64 lanes
         fprintf(jf, ",\n \"lanes\": [");
         for (unsigned i = 0; i < std::min<unsigned>(TOTAL, 64) && e == cudaSuccess; ++i) {
-            const unsigned *O = &outv[(size_t)i * N]; fprintf(jf, "%s{\"cnt\": %u, \"ses\": %u, \"optix_cnt\": %u, \"optix_cand\": %u, \"sess_cyc\": %u, \"loop_cyc\": %u, \"left\": %u, \"ours\": [", i ? "," : "", cnt[i], ses[i], onbr[(size_t)i * 65], oncand[i], sess_cyc[i], tot_cyc[i], left[i]);
+            const unsigned *O = &outv[(size_t)i * N]; fprintf(jf, "%s{\"cnt\": %u, \"ses\": %u, \"optix_cnt\": %u, \"optix_cand\": %u, \"sess_cyc\": %u, \"loop_cyc\": %u, \"left\": %u, \"ours\": [", i ? "," : "", cnt[i], ses[i], onbr[(size_t)i * S], oncand[i], sess_cyc[i], tot_cyc[i], left[i]);
             for (unsigned k = 0; k < std::min<unsigned>(cnt[i], 64); ++k) fprintf(jf, "%s%u", k ? "," : "", O[16 + k]);
             fprintf(jf, "], \"expect\": ["); for (size_t k = 0; k < expv[i].size() && k < 64; ++k) fprintf(jf, "%s%u", k ? "," : "", expv[i][k]);
-            fprintf(jf, "], \"optix\": ["); for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)i * 65], 64); ++k) fprintf(jf, "%s%u", k ? "," : "", onbr[(size_t)i * 65 + 1 + k]);
+            fprintf(jf, "], \"optix\": ["); for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)i * S], 64); ++k) fprintf(jf, "%s%u", k ? "," : "", onbr[(size_t)i * S + 1 + k]);
             fprintf(jf, "], \"last\": [%u,\"%08x\",\"%08x\",\"%08x\",\"%08x\"], \"dbg\": [", O[80], O[81], O[82], O[83], O[84]);
             for (int k = 20; k < 32; ++k) fprintf(jf, "%s\"%08x\"", k > 20 ? "," : "", O[k]);
             fprintf(jf, "]}");

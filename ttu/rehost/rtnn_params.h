@@ -12,4 +12,5 @@ struct RParams {
     float r2;
     unsigned n;
     unsigned *candlog;            // per query 256 words: the primitive index of every intersection program call, in call order (first 256)
+    unsigned cap;                 // neighbour ids stored per query (64, or --cap): nbr holds cap + 1 words per query
 };
