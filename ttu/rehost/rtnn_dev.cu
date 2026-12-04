@@ -25,7 +25,9 @@ extern "C" __global__ void __miss__ms() {}
 extern "C" __global__ void __intersection__is()
 {
     const unsigned i = optixGetLaunchIndex().x, prim = optixGetPrimitiveIndex();
+#ifndef NOCOUNT   // -DNOCOUNT: a reference without the harness's per candidate counter (a global read and write the rehosted kernel does not do)
     { const unsigned n = params.ncand[i]; if (params.candlog && n < 256) params.candlog[(size_t)i * 256 + n] = prim; params.ncand[i] = n + 1; }
+#endif
     const float4 p = params.pts[prim], q = params.q[i];
     const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
     const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));        // the same operations in the same order as the rehosted kernel's inline test
