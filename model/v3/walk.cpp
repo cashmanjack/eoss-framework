@@ -1,7 +1,7 @@
 // Point query walk of an SM89 custom primitive GAS (format: ttu/bench/BVH_5/gas.py, model/replay/README.md). CPU only.
 //   walk GAS.bin QUERIES.f32 (x y z per query)  -> stdout: "NNODES PRIMSUM" then per query "n l q"
 // Node 128 bytes: +1 exponents, +4 float origin, +0x1c first internal child (units of 128 bytes, relative), +0x20 12 slots of 8 bytes xlo xhi ylo yhi zlo zhi ? type;
-// type 0 internal, else leaf with (type & 7, 0 = 8) primitives. Empty: zlo 0xff, zhi 0, byte 6 0, type 0. Header: root offset u64 at 0x20, node count u32 at 0x58.
+// type 0 internal, else leaf with (type & 0x3f) primitive records (F519; the older 3 bit reading undercounts crowded slots). Empty: zlo 0xff, zhi 0, byte 6 0, type 0. Header: root offset u64 at 0x20, node count u32 at 0x58.
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
             if (b[4] == 0xff && b[5] == 0 && b[6] == 0 && b[7] == 0) continue;
             Kid K; for (int a = 0; a < 3; ++a) { double u = ldexp(1.0, d[o + 1 + a] - 135); K.lo[a] = (float)(org[a] + b[2 * a] * u); K.hi[a] = (float)(org[a] + (b[2 * a + 1] + 1) * u); }
             if (b[7] == 0) { K.node = (int32_t)off.size(); K.prims = 0; off.push_back(o + 128 * (int64_t)(rel + k)); ++k; }
-            else { K.node = -1; K.prims = (b[7] & 7) ? (b[7] & 7) : 8; primsum += K.prims; }
+            else { K.node = -1; K.prims = b[7] & 0x3f; primsum += K.prims; }
             kids.push_back(K);
         }
         first.push_back((int32_t)kids.size());

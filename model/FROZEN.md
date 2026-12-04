@@ -212,3 +212,35 @@ Tool revision, same day: `model/blind/RULE.md` revision 2.4 (comma conversion an
 `model/priorworks/results_blind_cal.md` is in the v1 hash block above. Commit 83522fe (2026-12-03, the F517 rerun on comma separated files) regenerated it, so the v1 prediction and measure tools refused to run (F611). The file is restored byte for byte from 83522fe~1 (hash 026d053c487b, as recorded above). The regenerated F517 version is kept unchanged as `model/priorworks/results_blind_cal_f517.md`. No other frozen file and no hash line was changed. Note for later reruns: `model/priorworks/score_blind_cal.py` prints to standard output and its usage line redirects into the frozen name; redirect to a new name instead.
 
 The text in this file that cites "model/priorworks/results_blind_cal.md" refers to the restored (pre F517, space separated input) table; F516 and F517 say which of its cells are invalid.
+
+# Model v3, third pre-registered version (frozen 2026-12-04, tethys; v1 and v2 unchanged)
+
+Frozen after all 24 cells were known and before any dataset outside them has been timed with RTNN's knn mode (checked against origin/main on 2026-12-04, up to Finding 550). It is a fit to those 24 cells, not a blind model.
+
+- Scope: RTNN knn mode search launch only, as v2.
+- Form `model/v3/FORM_v3.md`, code `model/v3/model_v3_rtnn.py`. Fitted on the 24 cells: 6.2123 and 0.05840. Chosen on them: 5.5 over 0.56 (rule committed before the counts), the K term, the form. Taken from earlier measurements: 5.5 (random ray cost per node), 301, 3.7, 2.5e9.
+- Unlike v2 it needs a tree build before predicting (RTNN's dump build, OptiX only, nothing timed).
+- Results on the 24 cells (`model/v3/results.md`): in sample 0.188 mean abs ln error, 24 of 24 within a factor 2; leave one dataset out 0.221, 24 of 24, 122 ms mean abs error (v2: 0.74, 13, 211 ms).
+
+Expected behavior on new datasets (RTX 6000 Ada, K 5, 50, 128; can fail):
+- P1: within a factor 2 on at least 70 percent of cells.
+- P2: mean abs ln error 0.2 to 0.5, and below v2's on the same cells.
+- P3: predicted over measured in 0.4 to 2.5 on at least 90 percent of cells.
+- P4: the chain term sets no prediction.
+
+Known limits:
+- Worst known cells: Gowalla K 50 and 128 over predicted (1.82 and 1.42 in sample, 1.93 and 1.55 held out); bunny, dragon and uniform K 128 under predicted (0.59 to 0.65).
+- 5.5 is a cost measured on random rays at saturation; using it per node plus per leaf slot entered is a choice that scored better, not a measured mechanism. The cost per candidate growing with K is fitted and unexplained.
+- Counts come from trees built on an RTX 4090, times from the RTX 6000 Ada. No claim for other GPUs, other drivers, Mochi like launches, radius mode, or fixed launch costs near 1 ms.
+
+Hashes (v3; first 12 hex digits of sha256):
+
+```
+c59736165739  model/v3/model_v3_rtnn.py
+5fe16cb4d699  model/v3/FORM_v3.md
+bb64c214d28a  model/v3/walk.cpp
+7a581a6614e3  model/v3/counts.py
+c815bfcf3d3e  model/v3/counts_24.json
+0bbde88f3cf7  model/v3/v3_predictions_24.json
+3cb75654c82a  model/v3/fit.py
+```
