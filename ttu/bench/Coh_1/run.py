@@ -59,7 +59,7 @@ def b(name, st):
 
 
 def verify(j, ref_file, ncheck_blocks):
-    """Every ray of every running block against OptiX: hit flag, primitive, and distance (TTU returns -t)."""
+    """Every ray of every running block against OptiX: hit flag (R3), primitive (R44 without bit 30) and distance (R45)."""
     ref = np.fromfile(ref_file, dtype='<u4').reshape(-1, 8)
     out = np.fromfile(ref_file[:-4] + '.final', dtype='<u4').reshape(-1, 14)
     ran = [x['block'] for x in j['launches'][-1]['per_block']]
@@ -68,10 +68,10 @@ def verify(j, ref_file, ncheck_blocks):
     for bl in ran:
         o, r = out[bl * 640: (bl + 1) * 640], ref[bl * 640: (bl + 1) * 640]
         hit = o[:, 0] & 1
-        t = -o[:, 4].view('<f4') if False else np.abs(o[:, 4].view('<f4'))
+        t = o[:, 4].view('<f4')
         rt = r[:, 1].view('<f4')
         h = r[:, 0] == 1
-        bad = (hit != r[:, 0]).sum() + (o[h, 3] != r[h, 2]).sum() + (np.abs(t[h] - rt[h]) > 1e-5 * np.maximum(1, rt[h])).sum()
+        bad = (hit != r[:, 0]).sum() + ((o[h, 3] & 0x3fffffff) != r[h, 2]).sum() + (np.abs(t[h] - rt[h]) > 1e-5 * np.maximum(1, rt[h])).sum()
         if bad:
             sys.exit('STOP: %d result mismatches against OptiX in block %d (%s)' % (bad, bl, j['_file']))
         nh += int(h.sum())
