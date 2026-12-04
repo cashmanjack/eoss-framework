@@ -1,7 +1,9 @@
 """Rebuild the 8 datasets of the fair table on a machine without triton's scratch, from the public sources, and check each against the hash committed by the blind pipeline runs
 (model/blind/f245_*/predictions_*.json). The recipes are model/priorworks/prep_data.py and repro_arkade_prep.py; only the paths differ.
 Usage: python3 model/diag/prep_tethys.py DOWNLOAD_DIR OUT_DIR"""
-import sys, os, io, gzip, json, csv, zipfile, tarfile, glob, hashlib
+import os
+os.environ.setdefault('OPENBLAS_CORETYPE', 'Haswell')   # F616: Glove 3D's PCA depends on the OpenBLAS kernels; must be set before numpy is imported
+import sys, io, gzip, json, csv, zipfile, tarfile, glob, hashlib
 import numpy as np
 R, O = sys.argv[1] + '/', sys.argv[2] + '/'
 H = os.path.dirname(os.path.abspath(__file__))
