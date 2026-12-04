@@ -59,7 +59,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; bool qpts = false; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; bool qpts = false, recpts = false, compact = false; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -73,12 +73,16 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--stats-only")) stats_only = true;
         else if (!strcmp(argv[a], "--dump-gas") && a + 1 < argc) gas_file = argv[++a];   // the whole GAS of this scene (private raw file)
         else if (!strcmp(argv[a], "--inject-rounds") && a + 1 < argc) inject_rounds = atoi(argv[++a]);   // inject mode: the stage 0 build runs this many rounds; round 1 sees answer 1, rounds 2.. see answer 2 again
+        else if (!strcmp(argv[a], "--recpts")) recpts = true;   // build_rtnn.py --fix 2 or 3: R6:R7 = a point table indexed by record (x, y, z, primitive id)
+        else if (!strcmp(argv[a], "--compact")) compact = true;   // build_rtnn.py --fix 3: shared constant record, 12 words per lane in, 68 words per lane out
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
         else if (!strcmp(argv[a], "--trace")) trace = true;   // for a build_rtnn.py --trace kernel: per session answer words in a per lane trace area (64 sessions of 128 bytes) behind the out records
         else { fprintf(stderr, "unknown option %s\n", argv[a]); return 2; }
     }
+    if (compact && (!stats_only && !optix_only)) { fprintf(stderr, "--compact needs --stats-only\n"); return 2; }
+    if (compact && (!recpts || trace || serial)) { fprintf(stderr, "--compact: with --recpts, no --trace, no --serial\n"); return 2; }
     if (warps < 1 || warps > 16 || blocks < 1 || blocks > 4096 || repeat < 1 || repeat > 100 || npts < 1 || (mode != "real" && mode != "inject")) { fprintf(stderr, "bad option value\n"); return 2; }
     const unsigned LANES = 32u * warps, TOTAL = LANES * blocks;
     unsigned words[8]; { std::istringstream ws(read_file(argv[2])); for (auto &w : words) ws >> std::hex >> w; }
@@ -202,7 +206,31 @@ int main(int argc, char **argv)
         if (mode == "inject") { const unsigned long long ra = (unsigned long long)(dr + 256 * i) >> 3, rb = (unsigned long long)(dr + 256 * i + 128) >> 3; R[33] = 0xa0000000u | cnt1[i]; R[3] = 1; R[44] = (unsigned)ra; R[45] = (unsigned)(ra >> 32);
             R[59] = 0xa0000000u | cnt2[i]; R[60] = (unsigned)rb; R[61] = (unsigned)(rb >> 32); }   // answer 2 reaches R33, R44:R45 through the swap (R33 <- R59, R44:R45 <- R60:R61), R3 <- R71
     }
-    CK(cudaMemcpy(din, in.data(), IMG * 4, cudaMemcpyHostToDevice));
+    if (recpts) {   // the point of record j at table[j]: the kernel computes table + 2 x (record address - record table) in 32 bits (R6), high word R7
+        const size_t nrec = mode == "inject" ? (size_t)TOTAL * 128 : (size_t)npts;
+        std::vector<unsigned> recs(nrec * 2);
+        const unsigned long long recbase = mode == "inject" ? (unsigned long long)dr : (unsigned long long)gas + rec_off;
+        CK(cudaMemcpy(recs.data(), (void *)recbase, nrec * 8, cudaMemcpyDeviceToHost));
+        std::vector<float4> T(nrec);
+        for (size_t j = 0; j < nrec; ++j) { const unsigned pr = recs[2 * j]; if (pr >= (unsigned)npts) { fprintf(stderr, "record %zu names primitive %u of %d\n", j, pr, npts); return 2; } T[j] = make_float4(P[pr].x, P[pr].y, P[pr].z, bitsf(pr)); }
+        float4 *dT = dalloc_lo32<float4>(nrec); CK(cudaMemcpy(dT, T.data(), nrec * 16, cudaMemcpyHostToDevice));
+        if ((recbase & 0xffffffffull) + nrec * 8 >= 0x100000000ull || ((unsigned long long)dT & 15)) { fprintf(stderr, "record or point table unsuitable\n"); return 2; }
+        const unsigned r6 = (unsigned)((unsigned long long)dT) - 2u * (unsigned)recbase, r7 = (unsigned)((unsigned long long)dT >> 32);
+        for (unsigned i = 0; i < TOTAL; ++i) { in[(size_t)i * N + 6] = r6; in[(size_t)i * N + 7] = r7; }
+    }
+    if (compact) {   // shared constant record (lane 0's words), then each lane's words that differ between lanes
+        static const int PL[10] = {12, 82, 83, 3, 33, 44, 45, 59, 60, 61};
+        bool per[N] = {false}; for (int k : PL) per[k] = true; per[52] = per[56] = per[57] = true;
+        std::vector<unsigned> cin((size_t)N + (size_t)TOTAL * 12, 0);
+        for (int k = 0; k < N; ++k) cin[k] = in[k];
+        for (unsigned i = 0; i < TOTAL; ++i) {
+            const unsigned *R = &in[(size_t)i * N];
+            for (int k = 0; k < N; ++k) if (!per[k] && R[k] != in[k]) { fprintf(stderr, "--compact: word %d differs between lanes\n", k); return 2; }
+            if (R[52] != R[12] || R[56] != R[82] || R[57] != R[83]) { fprintf(stderr, "--compact: origin copies differ\n"); return 2; }
+            for (int s = 0; s < 10; ++s) cin[(size_t)N + (size_t)i * 12 + s] = R[PL[s]];
+        }
+        CK(cudaMemcpy(din, cin.data(), cin.size() * 4, cudaMemcpyHostToDevice));
+    } else CK(cudaMemcpy(din, in.data(), IMG * 4, cudaMemcpyHostToDevice));
     // the kernel adds to the out pointer in 32 bits (neighbour cursor): refuse a window that crosses 4 GB
     if ((((unsigned long long)dout) & 0xffffffffull) + (IMG + TRW) * 4 >= 0x100000000ull) { fprintf(stderr, "out buffer straddles a 4 GB boundary\n"); return 2; }
     cudaEvent_t e0, e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1)); std::vector<float> ttu_ms; cudaError_t e = cudaSuccess;
@@ -222,9 +250,9 @@ int main(int argc, char **argv)
     size_t bad_ours_optix = 0, bad_ours_cpu = 0, bad_optix_cpu = 0, ambiguous = 0, unfinished = 0, capped = 0, checked = 0, same_order = 0, ses_eq_cand = 0, ses_cand_p1 = 0, ses_other = 0; long long first_bad = -1;
     std::vector<unsigned> ses(TOTAL), cnt(TOTAL), sess_cyc(TOTAL), tot_cyc(TOTAL), left(TOTAL); std::vector<std::vector<unsigned>> expv(TOTAL);
     for (unsigned i = 0; i < TOTAL && e == cudaSuccess; ++i) {
-        const unsigned *O = &outv[(size_t)i * N];
-        cnt[i] = O[6]; ses[i] = O[7]; sess_cyc[i] = O[9] - O[8]; tot_cyc[i] = O[11] - O[10]; left[i] = O[13];
-        std::vector<unsigned> ours; for (unsigned k = 0; k < std::min<unsigned>(cnt[i], 64); ++k) ours.push_back(O[16 + k]);
+        const unsigned *O = &outv[(size_t)i * (compact ? 68 : N)];
+        cnt[i] = O[compact ? 0 : 6]; ses[i] = O[compact ? 1 : 7]; sess_cyc[i] = compact ? 0 : O[9] - O[8]; tot_cyc[i] = compact ? 0 : O[11] - O[10]; left[i] = O[compact ? 2 : 13];
+        std::vector<unsigned> ours; for (unsigned k = 0; k < std::min<unsigned>(cnt[i], 64); ++k) ours.push_back(O[(compact ? 3 : 16) + k]);
         std::vector<unsigned> ox; for (unsigned k = 0; k < std::min<unsigned>(onbr[(size_t)i * 65], 64); ++k) ox.push_back(onbr[(size_t)i * 65 + 1 + k]);
         std::vector<unsigned> cpu;
         if (mode == "inject") {   // expected: the fake candidate's primitive, if within r (same expression)
@@ -232,7 +260,7 @@ int main(int argc, char **argv)
             for (unsigned pp : fake_run[i]) if (inside(pp)) cpu.push_back(pp);
             for (int rr = 1; rr < inject_rounds; ++rr) for (unsigned pp : fake_run2[i]) if (inside(pp)) cpu.push_back(pp);
             ox = cpu;   // no OptiX reference in inject mode
-            if (O[7] != (unsigned)inject_rounds) ++unfinished;
+            if (ses[i] != (unsigned)inject_rounds) ++unfinished;
         } else { cpu = cpu_nbrs(i, &ambiguous); }
         expv[i] = cpu;
         const bool ocap = onbr[(size_t)i * 65] > 64; capped += ocap; ++checked;
@@ -242,7 +270,7 @@ int main(int argc, char **argv)
         bad_ours_optix += !eq_ob; bad_ours_cpu += !eq_oc; bad_optix_cpu += !eq_xc; if ((!eq_ob || !eq_oc) && first_bad < 0) first_bad = i;
         same_order += (ours == ox);
         if (ses[i] == oncand[i]) ++ses_eq_cand; else if (ses[i] == oncand[i] + 1) ++ses_cand_p1; else ++ses_other;
-        unfinished += left[i] == 0 && (O[85] | O[86] | O[87] | O[88] | O[89] | O[90] | O[91] | O[92]) != 0;   // last answer's pending words (slots 80..92)
+        unfinished += left[i] == 0 && (compact || (O[85] | O[86] | O[87] | O[88] | O[89] | O[90] | O[91] | O[92]) != 0);   // last answer's pending words (slots 80..92)
     }
     auto pct = [&](std::vector<unsigned> v, double f) { if (v.empty()) return 0u; std::sort(v.begin(), v.end()); return v[(size_t)(f * (v.size() - 1))]; };
     double sum_ses = 0, sum_eff_num = 0, sum_eff_den = 0, sum_cyc = 0, sum_sess = 0;

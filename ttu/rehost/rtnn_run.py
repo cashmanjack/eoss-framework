@@ -34,7 +34,8 @@ def main():
     open(out, 'x').close()
     d = os.path.dirname(os.path.abspath(build))
     gasf = os.path.join(outdir, 'gas_%s_%s.bin' % (label, time.strftime('%Y%m%dT%H%M%S') + '_%06d' % (int(time.time() * 1e6) % 1000000)))
-    open(gasf, 'x').close(); extra = extra + ['--dump-gas', gasf]   # the GAS of every scene we run is saved (private)
+    if not os.environ.get('RTNN_NO_GAS'):   # the GAS of every scene we run is saved (private); RTNN_NO_GAS skips it (home quota; the scenes are regenerated from the recorded seed)
+        open(gasf, 'x').close(); extra = extra + ['--dump-gas', gasf]
     if '--inject' in extra:   # an NVBit tool (BITTU), as in setup3/run.py; BITTU_* settings come from the caller's environment
         i = extra.index('--inject'); env['CUDA_INJECTION64_PATH'] = os.path.abspath(extra[i + 1]); del extra[i:i + 2]
     ncu = []
