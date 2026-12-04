@@ -609,8 +609,23 @@ def check(path):
         nb = [i for i in stgs if fb(body[i], 24) == 116]
         tr = [i for i in stgs if fb(body[i], 24) == 18]   # --trace: the answer registers of every session, unpredicated, through R18 (the lane's trace offset), 22 words at offsets 0 .. 84, before the loop's test
         ntr = 22 if meta.get('trace') else 0
-        ok('L4 stores: all through the out pointer R4 at slots 0..95, except exactly one neighbour store [R116] (full inline test) or none, predicated @P6, offset 0, and, in a trace build only, 22 unpredicated stores [R18 + 4k] k < 22 inside the loop',
-           all(fb(body[i], 24) in (4, 116, 18) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
+        quad = bool(meta.get('quad'))
+        QA, QD, QPR = (40, 42, 64, 66), (75, 79, 87, 107), (1, 2, 5, 6)   # --quad: address pair, data register (the primitive id of candidate k) and predicate of neighbour store k
+        qs = [i for i in stgs if quad and fb(body[i], 24) in QA]
+        if quad:   # L4q (2026-12-04, step 2 of results_occ.md): four neighbour stores per inner iteration instead of one
+            regs4 = tuple(r for a in QA for r in (a, a + 1))
+            wr = [i for i, b in enumerate(body[:ex]) if low12(b) not in (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d) and rd_(b) in regs4 and low12(b) not in TTU]
+            from ttu.rehost import asm as AS
+            same = lambda b, c: (W(b) & ((1 << 105) - 1)) == (W(c) & ((1 << 105) - 1))   # everything but the control word
+            lo_w = [i for i in wr if rd_(body[i]) in QA]; hi_w = [i for i in wr if rd_(body[i]) - 1 in QA]
+            ok('L4q quad: exactly four neighbour stores inside the inner loop, store k through address pair QA[k], data QD[k], predicated @QPR[k], offset 0',
+               meta['inline'] == 'full' and inr is not None and len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and [fb(body[i], 32) for i in qs] == list(QD)
+               and [pred(body[i]) for i in qs] == [(p, 0) for p in QPR] and all(((W(body[i]) >> 40) & 0xffffff) == 0 and inr[0] <= i < inr[1] for i in qs), (qs, [fb(body[i], 24) for i in qs]))
+            ok('L4q quad: each address pair is written only by MOV low, R116 (inside the inner loop, before its store) and MOV high, R117 (before the loop)',
+               len(lo_w) == 4 and len(hi_w) == 4 and len(wr) == 8 and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
+               and all(same(body[i], AS.mov(rd_(body[i]), 117)) and i < top for i in hi_w), (lo_w, hi_w, wr))
+        ok('L4 stores: all through the out pointer R4 at slots 0..95, except the neighbour stores (one, [R116], predicated @P6, offset 0, in a full inline test; none through R116 in a quad build, see L4q) and, in a trace build only, 22 unpredicated stores [R18 + 4k] k < 22 inside the loop',
+           all(fb(body[i], 24) in (4, 116, 18) + (QA if quad else ()) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' and not quad else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
            and len(tr) == ntr and all(pred(body[i]) == (7, 0) and g + GL <= i < lb and ((W(body[i]) >> 40) & 0xffffff) == 4 * k for k, i in enumerate(tr))
            and all(((W(body[i]) >> 40) & 0xffffff) % 4 == 0 and ((W(body[i]) >> 40) & 0xffffff) < 4 * 96 for i in stgs if i not in nb and i not in tr), (len(stgs), len(nb), len(tr)))
         ldgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x981]

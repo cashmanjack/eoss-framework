@@ -8,7 +8,11 @@ sp = importlib.util.spec_from_file_location('occ', os.path.join(HERE, '..', 'Occ
 O.RAW = RAW = '/local/scratch/a/cashman3/raw/step1'
 TOP = O.TOP
 VARIANTS = {'base': ['--timing', '--fix', '3'], 'sched': ['--timing', '--fix', '3', '--sched']}
+if os.environ.get('STEP') == '2':   # step 2 against step 1
+    VARIANTS = {'sched': ['--timing', '--fix', '3', '--sched'], 'quad': ['--timing', '--fix', '3', '--sched', '--quad']}
+A_, B_ = list(VARIANTS)
 H = ['--recpts', '--compact']
+HV = lambda v: H + (['--quad'] if v.startswith('quad') else [])
 RTNN = os.path.expanduser('~/thirdparty/div1/rtnn/src/build/bin/optixNSearch')
 C1 = lambda r, w, b, q=True: ['--pts', '4096', '--r', str(r), '--seed', '7', '--warps', str(w), '--blocks', str(b)] + (['--qpts'] if q else [])
 SMALL = {'one': C1(0.08, 1, 1), 'miss': C1(0.0005, 8, 16, False), 'c1': C1(0.08, 8, 16), 'cap': C1(0.3, 8, 16)}   # cap: more than 64 neighbours per query
@@ -30,10 +34,6 @@ def binp(v, stage):
 
 
 def build():
-    O.BUILDS = {}
-    for v, fl in VARIANTS.items():
-        O.BUILDS[v] = (fl, H)
-    O.BUILDS.update({v + 'r5': (fl, H) for v, fl in VARIANTS.items()})
     os.makedirs(TOP, exist_ok=True)
     inc = '-I' + os.path.expanduser('~/optix_sdk/include')
     subprocess.run(['nvcc', '-O2', '-arch=sm_89', inc, '-I' + O.RE, '-o', TOP + '/rtnn_host', O.RE + '/rtnn_host.cu', '-lcuda'], check=True, env=O.ENV, capture_output=True)
@@ -53,12 +53,12 @@ def s0():
     """Stage 0 (no TTU): injected answers with run counts up to 63; five rounds; large radius so that more than 64 neighbours occur (the store cap)."""
     for v in VARIANTS:
         for name, args in SMALL.items():
-            O.invoke(binp(v, 0), 's0_%s_%s' % (v, name), ['--mode', 'inject', '--stats-only'] + H + args)
-            O.invoke(binp(v + 'r5', 0), 's0r5_%s_%s' % (v, name), ['--mode', 'inject', '--inject-rounds', '5', '--stats-only'] + H + args)
+            O.invoke(binp(v, 0), 's0_%s_%s' % (v, name), ['--mode', 'inject', '--stats-only'] + HV(v) + args)
+            O.invoke(binp(v + 'r5', 0), 's0r5_%s_%s' % (v, name), ['--mode', 'inject', '--inject-rounds', '5', '--stats-only'] + HV(v) + args)
         for r in ('0.5', '0.9'):
-            O.invoke(binp(v + 'r5', 0), 's0r5cap_%s_%s' % (v, r), ['--mode', 'inject', '--inject-rounds', '5', '--stats-only'] + H + C1(r, 8, 16))
+            O.invoke(binp(v + 'r5', 0), 's0r5cap_%s_%s' % (v, r), ['--mode', 'inject', '--inject-rounds', '5', '--stats-only'] + HV(v) + C1(r, 8, 16))
         for inp in INPUTS:
-            O.invoke(binp(v, 0), 's0_%s_%s' % (v, inp), ['--mode', 'inject', '--stats-only'] + H + full(inp))
+            O.invoke(binp(v, 0), 's0_%s_%s' % (v, inp), ['--mode', 'inject', '--stats-only'] + HV(v) + full(inp))
         print('stage 0', v, 'ok', flush=True)
 
 
@@ -66,12 +66,12 @@ def check():
     for name, args in list(SMALL.items()) + [(i, None) for i in INPUTS]:
         got = {}
         for v in VARIANTS:
-            j = O.invoke(binp(v, 1), 'chk_%s_%s' % (v, name), ['--mode', 'real', '--stats-only'] + H + (args if args is not None else full(name)))
+            j = O.invoke(binp(v, 1), 'chk_%s_%s' % (v, name), ['--mode', 'real', '--stats-only'] + HV(v) + (args if args is not None else full(name)))
             if j['bad_ours_vs_optix'] or j['bad_ours_vs_cpu']: sys.exit('STOP wrong %s %s %s' % (v, name, j))
             got[v] = j
-        a, b = got['base'], got['sched']
+        a, b = got[A_], got[B_]
         diff = [k for k in ('checked', 'mean_sessions', 'sessions_max', 'lane_efficiency', 'mean_neighbours', 'capped_queries') if a[k] != b[k]]
-        print('%-13s checked %d, exact (bad 0), neighbours %.2f, capped %d, sessions %.2f; sched differs from base in: %s' % (name, b['checked'], b['mean_neighbours'], b['capped_queries'], b['mean_sessions'], diff or 'nothing'), flush=True)
+        print('%-13s checked %d, exact (bad 0), neighbours %.2f, capped %d, sessions %.2f; %s differs from %s in: %s' % (name, b['checked'], b['mean_neighbours'], b['capped_queries'], b['mean_sessions'], B_, A_, diff or 'nothing'), flush=True)
         if diff: sys.exit('STOP')
 
 
@@ -79,7 +79,7 @@ def timing():
     for rep in range(3):
         for inp in INPUTS:
             for v in VARIANTS:
-                j = O.invoke(binp(v, 1), 'time_%s_%s_r%d' % (v, inp, rep), ['--mode', 'real', '--stats-only', '--repeat', '7', '--optix-repeat', '11'] + H + full(inp))
+                j = O.invoke(binp(v, 1), 'time_%s_%s_r%d' % (v, inp, rep), ['--mode', 'real', '--stats-only', '--repeat', '7', '--optix-repeat', '11'] + HV(v) + full(inp))
                 if j['bad_ours_vs_optix']: sys.exit('STOP')
                 print('TIME', inp, v, rep, round(st.median(j['ttu_ms'][1:]), 5), 'harness_optix', round(st.median(j['optix_ms'][1:]), 5), flush=True)
 
@@ -94,7 +94,7 @@ def rtnn():
         subprocess.run(['nvcc', '-O2', '-arch=sm_89', '-o', B.WARM_BIN, os.path.join(ROOT, 'ttu', 'bench', 'Base_1', 'warm.cu')], check=True, env=O.ENV, capture_output=True)
     u = TOP + '/pts_uni262k.csv'
     if not os.path.exists(u):
-        O.invoke(binp('base', 0), 'dumpbig', ['--mode', 'real', '--stats-only', '--optix-only'] + big(['--dump-pts', u]))
+        O.invoke(binp(A_, 0), 'dumpbig', ['--mode', 'real', '--stats-only', '--optix-only'] + big(['--dump-pts', u]))
     info = O.info()
     sets = {'uniform': (u, u, '0.021'), 'porto_traj': (info['porto']['pts'], TOP + '/q_porto_traj.csv', repr(info['porto']['r'])), 'porto_morton': (info['porto']['pts'], TOP + '/q_porto_morton.csv', repr(info['porto']['r']))}
     env = B.env(extra={'RTNN_DRAM_GB': '11.5958'})

@@ -30,6 +30,10 @@ RELOAD = [30, 31, 34, 35, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69]
 LAST_ANS = [3, 32, 33, 44, 45, 56, 57, 58, 59, 60, 61, 70, 71]
 R_CNT, R_SES, R_T0S, R_T1S, R_T0, R_T1, R_CUR, R_LEFT, R_C0, R_TMP, R_CNT2 = 9, 10, 110, 111, 112, 114, 116, 118, 119, 120, 121   # R121: records left in the answer's run
 CAP = 64
+# --quad (step 2 of results_occ.md, with --fix 3 --sched): four candidates per inner iteration. Point quads QP[k] (x, y, z, primitive id) from consecutive table entries (the table is padded by 3),
+# validity of candidate k and then "hit" in predicate QH[k], one neighbour store per candidate through its own address register pair QA[k] (low word = a copy of the cursor R116, high word = R117).
+# R91 = cursor step: 4, or 0 once CAP ids are stored (up to 3 ids more than CAP can be written, so the out record is 72 words).
+QP, QA, QH, R_STEP, QUAD_OUT_WORDS = [72, 76, 84, 104], [40, 42, 64, 66], [1, 2, 5, 6], 91, 72
 # Fixes of F542 (cumulative, --fix N). 1: the RELOAD words are copied once into unused registers and moved back each session (no global loads in the loop).
 # 2: the point table is indexed by record (host --recpts): one 16 byte cached load per candidate, (x, y, z, primitive id), no record load.
 # 3: (host --compact, timing builds) one constant record shared by all lanes at in + 0, then 12 words per lane (PERLANE); out record 68 words: 0 count, 1 sessions, 2 rounds left, 3..66 neighbour ids.
@@ -45,7 +49,8 @@ def pred_bits(b, p, neg=0):
 TRACE_REGS = [2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71]   # answer registers stored per session by --trace (R18:R19 = this lane's absolute trace address, 128 bytes per session)
 
 
-def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False):
+def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False):
+    assert not quad or (fix == 3 and sched), '--quad: with --fix 3 --sched'
     assert not sched or (fix >= 2 and inline == 'full'), '--sched: the rescheduled inner loop of the record table test (fix 2 or 3)'
     assert fix in (0, 1, 2, 3) and (not fix or (inline in ('full', 'none') and not trace and not debug and not lane0)) and (fix < 3 or timing), 'fix N: full inline test, no trace/debug/lane0; fix 3 timing builds only'
     p = BinaryPatcher(binpath)
@@ -69,7 +74,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
         body.append(field(field(wide[0], 16, IN_PTR), 24, 255))
         body.append(A.imad_imm(R_LANE, 0, LANE_WORDS, stall=6))
         body.append(field(field(wide[0], 16, R_LANE), 24, R_LANE))
-        body.append(A.imad_imm(4, 0, OUT_WORDS, stall=6))
+        body.append(A.imad_imm(4, 0, QUAD_OUT_WORDS if quad else OUT_WORDS, stall=6))
         body.append(wide[1])
     if lane0:   # only lane 0 of the warp runs (R3 serial test): S2R SR_TID.X, wait, ISETP.NE P1 = tid != 0, @P1 EXIT; before any load and any TTU instruction
         body += [ctrl.write_control(BP.s2r_sr(R_TMP, 0x21), stall=8), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), BP.isetp_ne(1, R_TMP, 255, 13, 0), BP.exit_if(1, 7)]
@@ -87,6 +92,8 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     body.append(A.iadd3_imm(R_T0S, A.RZ, 0)); body.append(A.iadd3_imm(R_T1S, A.RZ, 0))
     body.append(A.iadd3_imm(R_LEFT, A.RZ, rounds))
     body.append(A.iadd3_imm(R_CUR, OUT_PTR, 4 * (3 if fix == 3 else 16))); body.append(A.mov(R_CUR + 1, OUT_PTR + 1))     # neighbour cursor = out + 64 (the host checks that no 4 GB boundary is crossed)
+    if quad:
+        body += [A.mov(a + 1, R_CUR + 1, stall=6 if a == QA[-1] else 1) for a in QA]   # high words of the four store address pairs
     if not timing:
         body.append(BP.cs2r_clock(R_T0))
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))                  # the clock pair is written
@@ -120,7 +127,25 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
             body += [A.imad_imm(100, 96, 2, rc=6, pg=P4, stall=6), A.mov(101, 7, pg=P4, stall=6)]
         bssy_at = len(body); body.append(ctrl.NOP_BYTES)            # BSSY B0, after the loop (patched below): the warp reconverges before the next session
         inner_top = len(body)
-        if sched:   # step 1 of results_occ.md: the same instructions as below, stalls from nvcc's schedule of this sequence (FP chain 4, 5 before the predicate set, 13 from a predicate to a guarded
+        if quad:
+            ld = lambda k: (int.from_bytes(A.ldg(QP[k], 100, 16 * k, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
+            body += [ld(k) for k in range(4)]
+            body += [A.isetp_imm(1, 'GE', R_CNT, CAP, pp=4, stall=1), A.iadd3_imm(R_STEP, A.RZ, 4, pg=P4, stall=1), A.isetp_imm(3, 'GT', R_CNT2, 4, pp=4, stall=1),
+                     A.isetp_imm(QH[1], 'GT', R_CNT2, 1, pp=4, stall=1), A.isetp_imm(QH[2], 'GT', R_CNT2, 2, pp=4, stall=1), A.isetp_imm(QH[3], 'GT', R_CNT2, 3, pp=4, stall=13),
+                     A.iadd3_imm(R_STEP, A.RZ, 0, pg=(1, 0), stall=4), A.iadd3_imm(R_CNT2, R_CNT2, 0xfffffffc, pg=P4, stall=2),
+                     A.isetp_reg(QH[0], 'EQ', A.RZ, A.RZ, pp=4, stall=1),                          # QH[0] = P4: the first candidate of a run always exists
+                     ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2)]
+            body += [A.fadd_neg(p + a, p + a, q, pg=P4, stall=1) for p in QP for a, q in enumerate((82, 83, 12))]
+            body += [A.fmul(p, p, p, pg=P4, stall=2) for p in QP]
+            body += [A.ffma(p, p + 1, p + 1, p, pg=P4, stall=2) for p in QP]
+            body += [A.ffma(p, p + 2, p + 2, p, pg=P4, stall=5 if p == QP[-1] else 2) for p in QP]
+            body += [A.fsetp_le(QH[k], QP[k], 8, pp=QH[k], stall=13 if k == 3 else 1) for k in range(4)]
+            for k in range(4):
+                h = (QH[k], 0)
+                body += [A.mov(QA[k], R_CUR, stall=2), A.iadd3(R_CUR, R_CUR, R_STEP, pg=h, stall=2), A.iadd3_imm(R_CNT, R_CNT, 1, pg=h, stall=2),
+                         pred_bits(field(field(field(stg[3], 24, QA[k]), 32, QP[k] + 3), 40, 0, 24), QH[k])]
+            body += [ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), A.iadd3_imm(100, 100, 64, pg=P4, stall=1)]
+        elif sched:   # step 1 of results_occ.md: the same instructions as below, stalls from nvcc's schedule of this sequence (FP chain 4, 5 before the predicate set, 13 from a predicate to a guarded
             # instruction), independent work moved into the gaps. P6 (store allowed: count < CAP) is computed first and ANDed into the second compare.
             ld4 = (int.from_bytes(A.ldg(104, 100, 0, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
             body += [ld4,
@@ -144,7 +169,9 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
                  A.fmul(108, 105, 105, pg=P4, stall=6), A.ffma(108, 106, 106, 108, pg=P4, stall=6), A.ffma(108, 107, 107, 108, pg=P4, stall=6),
                  A.fsetp_le(5, 108, 8, pp=4, stall=13), A.isetp_imm(6, 'LT', R_CNT, CAP, pp=5, stall=13)]
         st = field(field(field(stg[3], 24, R_CUR), 32, 107 if fix >= 2 else 98), 40, 0, 24)
-        if sched:   # the store keeps its 4 cycles and the wait on all barriers (it reads R116 and R107 late); then the pointer first (the next load needs it)
+        if quad:
+            pass
+        elif sched:   # the store keeps its 4 cycles and the wait on all barriers (it reads R116 and R107 late); then the pointer first (the next load needs it)
             body += [pred_bits(st, 6), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2),
                      A.iadd3_imm(100, 100, 16, pg=P4, stall=1), A.iadd3_imm(R_CUR, R_CUR, 4, pg=P6, stall=1), A.iadd3_imm(R_CNT, R_CNT, 1, pg=P5, stall=1)]
         else:
@@ -200,7 +227,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
     meta = {'stage': stage, 'remap': False, 'regmap': {}, 'top_reg': R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
             'outputs': sorted(set(s for s, _ in outs)), 'in_ptr': IN_PTR, 'section': sec[0][2], 'group_index': g, 'group_len': 19, 'groups': [g], 'sha256': sha, 'regs': 128,
-            'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
+            'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'quad': bool(quad), 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
     json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
     print('built %s stage %d: %d instructions of %d slots, group at %d, loop top %d, bra %d, sha256 %s' % (out, stage, loop_bra + 1 + len(outs) + 5, len(orig), g, top, loop_bra, sha))
     return out
@@ -209,6 +236,6 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True); a.add_argument('--bin', required=True); a.add_argument('--out', required=True)
-    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full')
+    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full')
     x = a.parse_args()
-    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched)
+    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad)
