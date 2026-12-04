@@ -1,0 +1,49 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v27",
+ "predictions": "predictions_20261204T144838.json",
+ "measured": "measured_20261204T145224.json",
+ "rows": [
+  {
+   "K": 50,
+   "predicted_ms": 0.172399,
+   "measured_ms": 0.714253,
+   "ratio": 4.143022871362363,
+   "ln_ratio": 1.4214256835633392,
+   "inside_factor_2": false,
+   "full_clock": true
+  }
+ ],
+ "v2_predictions": "model/blind/dry_run_u100000_v27/v2_predictions_20261204T144720.json",
+ "v2_rows": [
+  {
+   "K": 50,
+   "predicted_ms": 0.397745,
+   "measured_ms": 1.3079,
+   "ratio": 3.288287722032961,
+   "ln_ratio": 1.1903669800664676,
+   "inside_factor_2": false,
+   "full_clock": true
+  }
+ ],
+ "v2_summary": {
+  "rows": 1,
+  "rows_measured": 1,
+  "rows_missing": 0,
+  "inside_factor_2": 0,
+  "rms_ln_ratio": 1.19037,
+  "rms_factor": 3.28829,
+  "median_abs_ln_ratio": 1.19037,
+  "worst_ratio": 3.28829
+ },
+ "summary": {
+  "rows": 1,
+  "rows_measured": 1,
+  "rows_missing": 0,
+  "inside_factor_2": 0,
+  "rms_ln_ratio": 1.42143,
+  "rms_factor": 4.14302,
+  "median_abs_ln_ratio": 1.42143,
+  "worst_ratio": 4.14302
+ }
+}
