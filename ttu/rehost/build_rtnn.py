@@ -93,6 +93,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     body.append(A.iadd3_imm(R_LEFT, A.RZ, rounds))
     body.append(A.iadd3_imm(R_CUR, OUT_PTR, 4 * (3 if fix == 3 else 16))); body.append(A.mov(R_CUR + 1, OUT_PTR + 1))     # neighbour cursor = out + 64 (the host checks that no 4 GB boundary is crossed)
     if quad:
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=6))   # R117 was written by the instruction just above: without this wait the copies read the old value (stage 0 memory fault, 2026-12-04)
         body += [A.mov(a + 1, R_CUR + 1, stall=6 if a == QA[-1] else 1) for a in QA]   # high words of the four store address pairs
     if not timing:
         body.append(BP.cs2r_clock(R_T0))
