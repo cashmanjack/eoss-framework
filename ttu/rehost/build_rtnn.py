@@ -90,10 +90,10 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
         body.append(BP.cs2r_clock(R_T0))
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))                  # the clock pair is written
         body.append(A.mov(R_C0, R_T0, stall=6))
+    if fix:   # the copies, after their own wait for the loads; before the checked wait NOP and ISETP
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))
+        body += [A.mov(c, r, stall=6 if c == COPY_REGS[-1] else 1) for c, r in zip(COPY_REGS, RELOAD)]
     body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))      # loads done
-    if fix:
-        body += [A.mov(c, r, stall=1) for c, r in zip(COPY_REGS, RELOAD)]
-        body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=6))
     body.append(EG.isetp_p0_true(ra=90))
     top = len(body)
     body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))                  # P0 ready; the loop branches back to this NOP (BITTU's probe sits after it)
