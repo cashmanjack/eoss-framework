@@ -408,6 +408,11 @@ static std::vector<std::vector<Tri>> make_scene(const std::string &s)
         for (int k = 0; k < L; ++k) { Tri t = t0; t.a.z = t.b.z = t.c.z = 0.01f * k; v.push_back(t); }
         return {v};
     }
+    if (s.rfind("twin:", 0) == 0) {   // soup:N and a second copy of the same triangles shifted by +16 in x (two separate subtrees of equal shape in one structure; Sus_1)
+        std::vector<Tri> v = make_scene("soup:" + s.substr(5))[0]; const size_t n = v.size();
+        for (size_t i = 0; i < n; ++i) { Tri t = v[i]; t.a.x += 16.f; t.b.x += 16.f; t.c.x += 16.f; v.push_back(t); }
+        return {v};
+    }
     if (s.rfind("soup:", 0) == 0) {
         const int n = atoi(s.c_str() + 5);
         if (n < 1 || n > 1 << 23) { fprintf(stderr, "soup:N with 1 <= N <= 2^23\n"); exit(2); }
