@@ -13,3 +13,6 @@ Predictions held (Porto both orders inside the ranges, uniform within 3 percent)
 
 ## Process failure found while doing this (see the report)
 Stage 0 stopped at Porto for the first build, and the command hid its exit status, so stage 1 ran anyway. The same had happened in the occupancy study (F545): its stage 0 stopped at the third input of its first build, so three of its four builds never ran stage 0 before stage 1. No fault occurred. Cause of the stop: a host bug (the OptiX count stand in of --nocpu was applied in inject mode; 2,481 "wrong" lanes = the 2,481 capped queries). Fixed; stage 0 then completed for every build here with exit status 0, and stage 1 was repeated.
+
+## Correction (2026-12-04, F551)
+The RTNN times here come from our instrumented RTNN build. A build without that code is 23 to 53 percent faster, so every comparison with RTNN above overstates our lead. See results_fair.md.

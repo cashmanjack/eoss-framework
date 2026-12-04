@@ -53,3 +53,6 @@ Held: A1, A4. A3: 7 of 8 and a tie. A2: Gowalla held, Glove 3D MISSED (2.7%). A5
 
 ## Limits
 One radius per input; 65,536 queries (uniform 262,144); one GPU; RTNN runs below full clock are dropped; harness OptiX is not a clean reference; the selector threshold was not varied.
+
+## Correction (2026-12-04, F551)
+The RTNN times here come from our instrumented RTNN build. A build without that code is 23 to 53 percent faster, so every comparison with RTNN above overstates our lead. See results_fair.md.

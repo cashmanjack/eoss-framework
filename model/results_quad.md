@@ -20,3 +20,6 @@ Porto held (20 and 18 percent). Uniform MISSED (predicted within 3 percent).
 
 ## Limits
 One radius per input. Uniform 262,144 and Porto 65,536 queries. One GPU. The stall counts are taken from nvcc's schedule and from results being exact, not from a documented latency table.
+
+## Correction (2026-12-04, F551)
+The RTNN times here come from our instrumented RTNN build. A build without that code is 23 to 53 percent faster, so every comparison with RTNN above overstates our lead. See results_fair.md.
