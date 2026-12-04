@@ -6,7 +6,13 @@ import os, sys, json, time, hashlib, subprocess, statistics, datetime
 HOME = os.path.expanduser('~')
 OUT_DIR = HOME + '/eoss/notes/base1'
 GPU = os.environ.get('BASE_GPU', '1')          # tethys: GPU 1 (both idle, no display clients)
-OPTIX_LIB = HOME + '/opt/nvoptix-580.178.04'    # tethys has no system libnvoptix; the extracted copy matches driver 580.178.04
+def _optix_lib():
+    """The system libnvoptix if it matches the loaded driver (triton), else the extracted 580.178.04 copy (tethys has no system libnvoptix)."""
+    drv = open('/proc/driver/nvidia/version').read()
+    d = '/usr/lib/x86_64-linux-gnu'
+    ok = any(f.startswith('libnvoptix.so.') and f.split('so.', 1)[1] != '1' and f.split('so.', 1)[1] in drv for f in os.listdir(d))
+    return d if ok else HOME + '/opt/nvoptix-580.178.04'
+OPTIX_LIB = _optix_lib()
 CUDA_LIB = HOME + '/opt/cuda-12.8/lib64'        # NVRTC builtins (RTNN)
 
 def smi(*a):

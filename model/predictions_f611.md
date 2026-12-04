@@ -1,0 +1,2 @@
+# Predictions: F611 fix and blind dry run on triton (2026-12-04, written before the dry run)
+Restoring the file makes the v1 and v2 hash checks pass (checked: 8 and 6 files). The dry run (u100000 space separated file, K 50, name u100000_v26, labelled DRY RUN, RTX 6000 Ada, not the 4090 of v24) completes every step; load checks pass (90 percent). Ratios are not predicted: it tests tools, not the model.

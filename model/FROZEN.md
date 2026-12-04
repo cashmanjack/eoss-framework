@@ -206,3 +206,9 @@ These are expectations, not pass marks.
 Where v2 can be scored: it is a kNN mode model. The primary RTNN rows of `model/blind/RULE.md` are radius mode, where a ray does end early, and v2 does not apply to them. v2 is scored only against kNN mode search times (`blind_measure.py`), and only if its predictions (`model/diag/model_v2_rtnn.py`, C from the source file's points) are committed and pushed before that measurement. No tool does that step yet.
 
 Tool revision, same day: `model/blind/RULE.md` revision 2.4 (comma conversion and load check, F604). The tools are not part of either model.
+
+## Restore of a frozen file (2026-12-04, triton; approved by Jack; no model change)
+
+`model/priorworks/results_blind_cal.md` is in the v1 hash block above. Commit 83522fe (2026-12-03, the F517 rerun on comma separated files) regenerated it, so the v1 prediction and measure tools refused to run (F611). The file is restored byte for byte from 83522fe~1 (hash 026d053c487b, as recorded above). The regenerated F517 version is kept unchanged as `model/priorworks/results_blind_cal_f517.md`. No other frozen file and no hash line was changed. Note for later reruns: `model/priorworks/score_blind_cal.py` prints to standard output and its usage line redirects into the frozen name; redirect to a new name instead.
+
+The text in this file that cites "model/priorworks/results_blind_cal.md" refers to the restored (pre F517, space separated input) table; F516 and F517 say which of its cells are invalid.
