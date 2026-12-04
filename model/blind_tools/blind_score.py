@@ -7,10 +7,10 @@ Summary: rows inside the factor, rms of ln(ratio) (and exp of it), median |ln ra
 (counted, never a pass). Writes scores_<ts>.json and .md next to the inputs (never overwritten), commits and pushes. No pass mark is set (RULE.md)."""
 import os, sys, json, math, time, argparse, statistics
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); import blind_common as bc
-def score(P, M):
+def score(P, M, key='rows'):
     rows = []
     for K in P['ks']:
-        pred = P['pred'][str(K)]['ms']; m = M['rows'].get(str(K), {}); meas = m.get('search_ms_median')
+        pred = P['pred'][str(K)]['ms']; m = M[key].get(str(K), {}); meas = m.get('search_ms_median')
         if meas is None or pred <= 0: rows.append(dict(K=K, predicted_ms=pred, measured_ms=None, missing=m.get('missing', 'no successful run'))); continue
         ratio = meas / pred; rows.append(dict(K=K, predicted_ms=pred, measured_ms=meas, ratio=ratio, ln_ratio=math.log(ratio), inside_factor_2=0.5 <= ratio <= 2.0, full_clock=m.get('all_runs_full_clock')))
     have = [r for r in rows if r.get('measured_ms') is not None]; ln = [r['ln_ratio'] for r in have]
@@ -26,16 +26,25 @@ def main():
     P = json.load(open(os.path.join(out, pf[-1]))); M = json.load(open(os.path.join(out, mf[-1])))
     if M['predictions_file'] != os.path.relpath(os.path.join(out, pf[-1]), bc.REPO): raise SystemExit('measured file was taken against a different predictions file')
     if P['label'] != M['label']: raise SystemExit('label mismatch')
+    if 'rows_knn' not in M: raise SystemExit('measured file predates RULE.md revision 2.6 (one mode only): refusing')
     rows, s = score(P, M); ts = time.strftime('%Y%m%dT%H%M%S'); label = P['label']
+    v2f = M['v2_predictions']['file']; V2 = json.load(open(os.path.join(bc.REPO, v2f))); rows2, s2 = score(V2, M, 'rows_knn')
     sj = os.path.join(out, 'scores_%s.json' % ts); sm_ = os.path.join(out, 'scores_%s.md' % ts)
-    with open(sj, 'x') as f: json.dump(dict(label=label, name=a.name, predictions=pf[-1], measured=mf[-1], rows=rows, summary={k: (float('%.6g' % v) if isinstance(v, float) else v) for k, v in s.items()}), f, indent=1)
+    with open(sj, 'x') as f: json.dump(dict(label=label, name=a.name, predictions=pf[-1], measured=mf[-1], rows=rows, v2_predictions=v2f, v2_rows=rows2, v2_summary={k: (float('%.6g' % v) if isinstance(v, float) else v) for k, v in s2.items()}, summary={k: (float('%.6g' % v) if isinstance(v, float) else v) for k, v in s.items()}), f, indent=1)
     with open(sm_, 'x') as f:
         f.write('# %s: scores for %s (%s against %s)\n\n' % (label, a.name, mf[-1], pf[-1]))
         if label == 'DRY RUN': f.write('**DRY RUN: tests the tools only; the dataset was measured before; not a blind result.**\n\n')
+        f.write('## Model v1, radius mode\n\n')
         f.write('Ratio = measured RTNN search compute / predicted launch; inside the factor when 0.5 to 2.\n\n| K | predicted ms | measured ms | ratio | inside factor 2 | all runs at full clock |\n|---|---|---|---|---|---|\n')
         for r in rows:
             f.write('| %d | %.4f | %s | %s | %s | %s |\n' % (r['K'], r['predicted_ms'], '-' if r['measured_ms'] is None else '%.4f' % r['measured_ms'], '-' if r['measured_ms'] is None else '%.3g' % r['ratio'], 'missing' if r['measured_ms'] is None else ('yes' if r['inside_factor_2'] else 'no'), '-' if r['measured_ms'] is None else r.get('full_clock')))
         f.write('\nRows %d, measured %d, missing %d. Inside the factor: %d. rms ln ratio %s (factor %s). Median |ln ratio| %s. Worst ratio %s.\n' % (s['rows'], s['rows_measured'], s['rows_missing'], s['inside_factor_2'], *(('%.3f' % s[k]) if s[k] is not None else '-' for k in ('rms_ln_ratio', 'rms_factor', 'median_abs_ln_ratio', 'worst_ratio'))))
+    with open(sm_, 'a') as f:
+        f.write('\n## Model v2, kNN mode\n\n| K | predicted ms | measured ms | ratio | inside factor 2 |\n|---|---|---|---|---|\n')
+        for r in rows2:
+            f.write('| %d | %.4f | %s | %s | %s |\n' % (r['K'], r['predicted_ms'], '-' if r['measured_ms'] is None else '%.4f' % r['measured_ms'], '-' if r['measured_ms'] is None else '%.3g' % r['ratio'], 'missing' if r['measured_ms'] is None else ('yes' if r['inside_factor_2'] else 'no')))
+        ex = {k: sum(v.get('excluded_below_full_clock', 0) for v in M[k].values()) for k in ('rows', 'rows_knn')}
+        f.write('\nRuns excluded for staying below full clock: radius mode %d, kNN mode %d.\n' % (ex['rows'], ex['rows_knn']))
     print(open(sm_).read())
     if not a.no_commit: print('COMMIT (scores):', bc.commit([sj, sm_], '%s: scores for %s' % (label, a.name), not a.no_push))
 main()

@@ -150,3 +150,24 @@ def need_v2(out, label, data_sha, radii):
         if v is None: raise SystemExit('v2 predictions have no K %s: refusing' % K)
         if abs(v['radius'] - r) > 1e-5 * r: raise SystemExit('v2 radius for K %s differs (%g against %g): refusing' % (K, v['radius'], r))
     return dict(file=rel, commit=why)
+
+# ---------------------------------------------------------------- clock (RULE.md revision 2.6): every timed run that misses the full clock test is repeated; runs that still miss are excluded and counted
+CLOCK_TRIES = 4
+
+def run_full(B, cmd, cwd, env, tmo, warm=True):
+    """B.run (which warms the GPU before the program) until a run meets the full clock test of ttu/bench/Base_1/base_common.py (lowest sampled SM clock, after the first 3 samples, at least 2,400 MHz),
+    at most CLOCK_TRIES attempts. Returns the last attempt, with 'attempts' (how many) and 'rejected_clocks' (lowest clock of each rejected attempt). A failed program run is returned at once."""
+    rejected = []
+    for i in range(CLOCK_TRIES):
+        x = B.run(cmd, cwd, env, tmo, warm=warm)
+        if x['rc'] != 0 or x['clock']['full_clock'] or i == CLOCK_TRIES - 1: break
+        rejected.append(x['clock']['min_after_start'])
+    x['attempts'] = len(rejected) + 1; x['rejected_clocks'] = rejected      # lowest clock of each earlier, rejected attempt
+    return x
+
+def used(x):
+    """A run that counts: it succeeded and met the full clock test."""
+    return x['rc'] == 0 and bool(x['clock']['full_clock'])
+
+def n_excluded(runs):
+    return sum(1 for x in runs if x['rc'] == 0 and not x['clock']['full_clock'])

@@ -90,6 +90,8 @@ def warm_ready():
     B.WARM_BIN = w
 def run(cmd, cwd, extra=None, tmo=600, warm=True):
     return B.run(cmd, cwd, B.env(extra=extra), tmo, warm=warm)
+def run_m(cmd, cwd, extra=None, tmo=600):   # measure step only (RULE.md revision 2.6): repeat until full clock; the calibration procedures are not changed
+    return bc.run_full(B, cmd, cwd, B.env(extra=extra), tmo)
 def strip(x):
     s = x.pop('stdout') + '\n' + x['stderr']; x['clock'].pop('samples_mhz', None); return s     # clock summary kept, 50 ms samples dropped to keep the files small
 def full_clock(runs): return bool(runs) and all(x['clock']['full_clock'] for x in runs)
@@ -302,31 +304,31 @@ def meas_rtnn(pred):
         src, _ = rtnn_input(); checks = dict(sorted=rtnn_check(RT[K], p['radius'], K), unsorted=rtnn_check(RT[K], p['radius'], K, flags=['-qs', '0', '-ps', '0']))
         runs = []
         for i in range(3):
-            x = run([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
+            x = run_m([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
             txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); m_ = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m_.group(1)) if m_ else None; runs.append(x)
             if x['rc'] != 0 or x['search_ms'] is None: break
         uns = []
         for i in range(3):
-            x = run([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0', '-qs', '0', '-ps', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
+            x = run_m([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0', '-qs', '0', '-ps', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
             txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); m_ = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m_.group(1)) if m_ else None; uns.append(x)
             if x['rc'] != 0 or x['kernel_ms'] is None: break
-        out[str(K)] = dict(load_check=checks, runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if x['rc'] == 0]),
-                           unsorted_runs=uns, kernel_unsorted_ms=med([x['kernel_ms'] for x in uns if x['rc'] == 0]))
+        out[str(K)] = dict(load_check=checks, runs=runs, median_ms=med([x['search_ms'] for x in runs if bc.used(x)]), full_clock=all(any(bc.used(x) for x in y) for y in (runs, uns)), excluded_below_full_clock=bc.n_excluded(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]),
+                           unsorted_runs=uns, kernel_unsorted_ms=med([x['kernel_ms'] for x in uns if bc.used(x)]))
     return out
 def meas_tk(pred, N):
     k = pred['trueknn']['k']; r0 = json.load(open(latest('calibration_')))['trueknn']['r0']; runs = []
     for i in range(3):
-        o = '%s_tkfull%d.out' % (SCR, i); x = run([A.tk_bin, A.data, str(N), '3', repr(r0), str(k), o], os.path.dirname(A.tk_bin), None, 3600); txt = strip(x); x.update(tk_parse(txt)); runs.append(x)
+        o = '%s_tkfull%d.out' % (SCR, i); x = run_m([A.tk_bin, A.data, str(N), '3', repr(r0), str(k), o], os.path.dirname(A.tk_bin), None, 3600); txt = strip(x); x.update(tk_parse(txt)); runs.append(x)
         try: os.remove(o)
         except OSError: pass
-    return dict(runs=runs, median_ms=med([x['gt_span_sum_ms'] for x in runs if x['rc'] == 0 and x['rounds_n']]), full_clock=full_clock(runs))
+    return dict(runs=runs, median_ms=med([x['gt_span_sum_ms'] for x in runs if bc.used(x) and x['rounds_n']]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
 def meas_ark(pts, N, pred):
     p2, tree, Q, r0, R = ark_inputs(pts, N); f = '%s_ark_full.txt' % SCR; ark_file(p2, p2[Q], f); out = {}
     for name, ex in (('device', {'DEVOUT': '1', 'CB_OFF': '1'}), ('pinned', {'CB_OFF': '1'})):
         runs = []
         for i in range(3):
-            x = run([A.ark_probe, f, str(N), str(len(Q)), repr(R)], os.path.dirname(A.ark_probe), ex, 900); txt = strip(x); x.update(ark_parse(txt)); runs.append(x)
-        out[name] = dict(runs=runs, median_ms=med([x['kernel_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs))
+            x = run_m([A.ark_probe, f, str(N), str(len(Q)), repr(R)], os.path.dirname(A.ark_probe), ex, 900); txt = strip(x); x.update(ark_parse(txt)); runs.append(x)
+        out[name] = dict(runs=runs, median_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
     os.remove(f); return out
 def ncu_launch_ns(txt):
     """Sum of gpu__time_duration over all optixLaunch kernels in an ncu --csv output (ns)."""
@@ -340,9 +342,9 @@ def meas_knn(pts, N, pred):
     for name, d in (('original', A.knn_orig), ('register_heap', A.knn_reg)):
         runs = []
         for i in range(3):
-            x = run(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', A.data, A.data, '16', repr(r0)],
+            x = run_m(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', A.data, A.data, '16', repr(r0)],
                     d, {'TMPDIR': HOME + '/ncutmp'}, 1800); txt = strip(x); x.update(ncu_launch_ns(txt)); runs.append(x)
-        out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs))
+        out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if bc.used(x)]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
     return out
 def do_measure():
     need_data(); bc.verify_frozen(); cf = latest('calibration_'); pf = latest('primary_predictions_')
@@ -397,6 +399,12 @@ def do_score():
     for r in rows + rel: L.append('| %s | %s | %s | %s | %s | %s |' % (r['version'], r['row'], r.get('predicted'), r.get('measured'), r.get('ratio', '-'), 'missing' if r.get('missing') else ('yes' if r['inside_2'] else 'no')))
     for k, s in doc['summary'].items(): L.append('\n%s: rows %d, measured %d, missing %d, inside 2x %d, rms ln ratio %s, median |ln| %s, worst ratio %s' % (k, s['rows'], s['measured_rows'], s['missing'], s['inside_factor_2'], s['rms_ln_ratio'], s['median_abs_ln_ratio'], s['worst_ratio']))
     L.append('\nPASS.md: %s. All timed runs at full clock: %s.' % (doc['pass_md_status'], doc['all_runs_full_clock']))
+    ex_ = []
+    def count_(x):
+        if isinstance(x, dict):
+            if 'excluded_below_full_clock' in x: ex_.append(x['excluded_below_full_clock'])
+            for v in x.values(): count_(v)
+    count_(M); L.append('Runs excluded for staying below full clock after %d attempts (not used in any median): %d.' % (bc.CLOCK_TRIES, sum(ex_)))
     write(sm_, '\n'.join(L) + '\n'); print('\n'.join(L)); print('COMMIT (scores):', commit([sj, sm_], 'primary scores for %s' % A.name), flush=True)
 def _clock_flags(M):
     f = []

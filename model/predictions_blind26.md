@@ -1,0 +1,2 @@
+# Predictions: blind tools revision 2.6 and dry run v27 (2026-12-04, written before the dry run)
+The chain completes (85 percent). Radius mode measured against v1 is a ratio of 1 to 4 for the secondary row (the same launch as the primary RTNN row, within 20 percent of it). Some runs need more than one attempt for full clock (90 percent); at most 3 runs of the whole chain are excluded after 4 attempts (60 percent).

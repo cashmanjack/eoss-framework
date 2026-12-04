@@ -149,3 +149,25 @@ d100c93d73ea  model/blind_tools/blind_score.py
 ```
 
 Correction to 2.5, same day, before any v2 prediction file existed: the v2 hash check read the wrong code block of FROZEN.md and refused every run. `blind_common.py` is now `3528088f9c90`.
+
+## Revision 2.6 (2026-12-04, triton, before any blind dataset exists): measurement modes and clock; a tool revision, not a model revision
+
+Approved by Jack, 2026-12-04. **Reason.** (1) `blind_measure.py` timed RTNN only with `-sm knn`, while revision 2.2 says the v1 RTNN rows are radius mode, so its v1 score compared different launches (seen in dry run u100000_v26). (2) On triton some timed runs stayed below the full clock threshold and were used anyway.
+
+1. `blind_measure.py` times every K in two modes and keeps them apart: radius mode (`rows`, scored against model v1's prediction) and kNN mode (`rows_knn`, scored against model v2's committed prediction). `blind_score.py` scores both and refuses a measured file of the old, single mode form. `blind_primary.py measure` already timed its RTNN rows in radius mode and is unchanged in that.
+2. Full clock: the threshold is the existing one (lowest SM clock sampled after the first three samples at least 2,400 MHz, `ttu/bench/Base_1/base_common.py`). In both measure steps every run that misses it is repeated, each attempt after the 2 s warm up, at most 4 attempts. A run still below it is excluded from every median and counted in the output; a row with no run left is missing.
+3. The calibration procedures (CP-RTNN, CP-TK, CP-ARK) are part of the frozen model and are NOT changed: their runs are not repeated or excluded, their clocks are recorded as before.
+4. No constant, form, seed, sample size, radius rule or scoring threshold changed. Model v1 and v2 files and hashes are unchanged.
+
+Tool hashes at this revision (replace those of 2.5 for these files; `base_common.py` is listed because it holds the clock test and, since F539, picks the OptiX library):
+
+```
+75df1b3c7cc9  model/blind_tools/blind_common.py
+627bbbfc78fb  model/blind_tools/blind_measure.py
+fb73569757e8  model/blind_tools/blind_primary.py
+5b27310e96be  model/blind_tools/blind_score.py
+7d4aab8d80f2  model/blind_tools/blind_predict.py
+7a6464b719f4  model/blind_tools/blind_predict_v2.py
+9218de0ace09  model/blind_tools/blind_density.py
+fc87937e20fe  ttu/bench/Base_1/base_common.py
+```

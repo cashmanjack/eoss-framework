@@ -5,7 +5,7 @@
 Refuses to start unless: v2 predictions (blind_predict_v2.py) for the same K and radius are committed and pushed, the frozen files are unchanged, the newest predictions_*.json of NAME is tracked, unmodified and contained in origin/main, the data
 file's hash matches the one in it. RTNN's K is a compile time macro, so one build per K is given with --rtnn K=path; a K without a build is recorded as missing
 (never as a pass). Per run: idle check (nvidia-smi PIDs and utilization, never names), a 2 s warmup process, the program under `timeout -k 2`, SM clock sampled every 50 ms.
-Flags: -sm knn -r <radius from the prediction file> -k K -p 0 -s 0 -m 0 -d 0 (as the F245 pipeline). Writes model/blind/NAME/measured_<ts>.json (never overwritten), commits and pushes it.
+Two modes per K (RULE.md revision 2.6): radius mode (rows, scored against model v1) and -sm knn (rows_knn, scored against model v2), both with -r <radius> -k K -p 0 -s 0 -m 0 -d 0. Writes model/blind/NAME/measured_<ts>.json (never overwritten), commits and pushes it.
 Uses the helpers of ttu/bench/Base_1/base_common.py (tethys paths for the OptiX library and CUDA)."""
 import os, re, sys, json, time, argparse, statistics, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -38,24 +38,28 @@ def main():
     B.WARM_BIN = warm
     env = B.env(extra={'RTNN_DRAM_GB': '11.5958'}); gi = B.gpu_info(); ts = time.strftime('%Y%m%dT%H%M%S'); res = {}
     comma = '/dev/shm/blind_%s_%d_comma.csv' % (a.name, os.getpid()); pts = bc.to_comma(a.data, comma)      # RULE.md revision 2.4
-    for K in P['ks']:
+    res_knn = {}
+    for mode, flags, res_ in (('radius', [], res), ('knn', ['-sm', 'knn'], res_knn)):   # RULE.md revision 2.6: v1's rows in radius mode (revision 2.2), v2's in kNN mode
+      for K in P['ks']:
         r = P['pred'][str(K)]['radius']
-        if K not in builds: res[str(K)] = dict(missing='no RTNN build for K %d given' % K); continue
-        cmd = [builds[K], '-f', comma, '-sm', 'knn', '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0']; runs = []
+        if K not in builds: res_[str(K)] = dict(missing='no RTNN build for K %d given' % K); continue
+        cmd = [builds[K], '-f', comma] + flags + ['-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0']; runs = []
         B.idle_check(); checked = bc.load_check(cmd, os.path.dirname(builds[K]), env, pts, pts)      # refuses on any mismatch, before any timed run
         for i in range(a.reps):
-            x = B.run(cmd, os.path.dirname(builds[K]), env, 600); txt = x.pop('stdout') + '\n' + x['stderr']
+            x = bc.run_full(B, cmd, os.path.dirname(builds[K]), env, 600); txt = x.pop('stdout') + '\n' + x['stderr']
             x['search_ms'] = t(txt, 'search compute'); x['sort_ms'] = t(txt, 'sort and/or partition queries'); x['geom_ms'] = t(txt, 'create and upload geometry'); x['total_ms'] = t(txt, 'total search time')
             m = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m.group(1)) if m else None
             runs.append(x)
             if x['rc'] != 0 or x['search_ms'] is None: break
-        good = [x for x in runs if x['rc'] == 0 and x['search_ms'] is not None]; sm = [x['search_ms'] for x in good]
-        res[str(K)] = dict(load_check=checked, cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), search_ms_median=statistics.median(sm) if sm else None, search_ms_min=min(sm) if sm else None, search_ms_max=max(sm) if sm else None,
-                           all_runs_full_clock=bool(good) and all(x['clock']['full_clock'] for x in good), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
-        print('K %d: search compute median %s ms (%d ok runs, full clock %s)' % (K, res[str(K)]['search_ms_median'], len(good), res[str(K)]['all_runs_full_clock']), flush=True)
+        good = [x for x in runs if bc.used(x) and x['search_ms'] is not None]; sm = [x['search_ms'] for x in good]
+        res_[str(K)] = dict(mode=mode, load_check=checked, cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), excluded_below_full_clock=bc.n_excluded(runs), attempts=sum(x['attempts'] for x in runs),
+                            search_ms_median=statistics.median(sm) if sm else None, search_ms_min=min(sm) if sm else None, search_ms_max=max(sm) if sm else None,
+                            all_runs_full_clock=bool(good), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
+        if not sm: res_[str(K)]['missing'] = 'no run at full clock'
+        print('K %d %s mode: search compute median %s ms (%d runs used, %d excluded below full clock, %d attempts)' % (K, mode, res_[str(K)]['search_ms_median'], len(good), bc.n_excluded(runs), res_[str(K)]['attempts']), flush=True)
     os.remove(comma)
-    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of reps',
-               tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res)
+    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)',
+               tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res, rows_knn=res_knn)
     mj = os.path.join(out, 'measured_%s.json' % ts)
     with open(mj, 'x') as f: json.dump(doc, f, indent=1)
     if a.no_commit: print('written (no commit):', mj); return
