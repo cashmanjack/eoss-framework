@@ -45,7 +45,8 @@ def pred_bits(b, p, neg=0):
 TRACE_REGS = [2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71]   # answer registers stored per session by --trace (R18:R19 = this lane's absolute trace address, 128 bytes per session)
 
 
-def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0):
+def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False):
+    assert not sched or (fix >= 2 and inline == 'full'), '--sched: the rescheduled inner loop of the record table test (fix 2 or 3)'
     assert fix in (0, 1, 2, 3) and (not fix or (inline in ('full', 'none') and not trace and not debug and not lane0)) and (fix < 3 or timing), 'fix N: full inline test, no trace/debug/lane0; fix 3 timing builds only'
     p = BinaryPatcher(binpath)
     sec = [s for s in p.sections if s[2].endswith('.ttu_one')]
@@ -119,7 +120,17 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
             body += [A.imad_imm(100, 96, 2, rc=6, pg=P4, stall=6), A.mov(101, 7, pg=P4, stall=6)]
         bssy_at = len(body); body.append(ctrl.NOP_BYTES)            # BSSY B0, after the loop (patched below): the warp reconverges before the next session
         inner_top = len(body)
-        if fix >= 2:
+        if sched:   # step 1 of results_occ.md: the same instructions as below, stalls from nvcc's schedule of this sequence (FP chain 4, 5 before the predicate set, 13 from a predicate to a guarded
+            # instruction), independent work moved into the gaps. P6 (store allowed: count < CAP) is computed first and ANDed into the second compare.
+            ld4 = (int.from_bytes(A.ldg(104, 100, 0, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
+            body += [ld4,
+                     A.isetp_imm(6, 'LT', R_CNT, CAP, pp=4, stall=1),
+                     A.iadd3_imm(R_CNT2, R_CNT2, 0xffffffff, pg=P4, stall=4), A.isetp_reg(3, 'NE', R_CNT2, A.RZ, pp=4, stall=1),
+                     ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2),                      # the load (issued 7 cycles before)
+                     A.fadd_neg(102, 104, 82, pg=P4, stall=1), A.fadd_neg(103, 105, 83, pg=P4, stall=1), A.fadd_neg(109, 106, 12, pg=P4, stall=2),
+                     A.fmul(108, 102, 102, pg=P4, stall=4), A.ffma(108, 103, 103, 108, pg=P4, stall=4), A.ffma(108, 109, 109, 108, pg=P4, stall=5),
+                     A.fsetp_le(5, 108, 8, pp=4, stall=1), A.fsetp_le(6, 108, 8, pp=6, stall=13)]
+        elif fix >= 2:
             ld4 = (int.from_bytes(A.ldg(104, 100, 0, pg=P4, sb=2, stall=4), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')   # LDG.E.128.STRONG.SM R104..R107
             body += [ld4, ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2),
                      A.fadd_neg(102, 104, 82, pg=P4, stall=2), A.fadd_neg(103, 105, 83, pg=P4, stall=2), A.fadd_neg(109, 106, 12, pg=P4, stall=6),
@@ -133,8 +144,12 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
                  A.fmul(108, 105, 105, pg=P4, stall=6), A.ffma(108, 106, 106, 108, pg=P4, stall=6), A.ffma(108, 107, 107, 108, pg=P4, stall=6),
                  A.fsetp_le(5, 108, 8, pp=4, stall=13), A.isetp_imm(6, 'LT', R_CNT, CAP, pp=5, stall=13)]
         st = field(field(field(stg[3], 24, R_CUR), 32, 107 if fix >= 2 else 98), 40, 0, 24)
-        body += [pred_bits(st, 6), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), A.iadd3_imm(R_CUR, R_CUR, 4, pg=P6, stall=4), A.iadd3_imm(R_CNT, R_CNT, 1, pg=P5, stall=4),
-                 A.iadd3_imm(100, 100, 16, pg=P4, stall=4) if fix >= 2 else A.iadd3_imm(96, 96, 8, pg=P4, stall=4), A.iadd3_imm(R_CNT2, R_CNT2, 0xffffffff, pg=P4, stall=6), A.isetp_reg(3, 'NE', R_CNT2, A.RZ, pp=4, stall=13)]
+        if sched:   # the store keeps its 4 cycles and the wait on all barriers (it reads R116 and R107 late); then the pointer first (the next load needs it)
+            body += [pred_bits(st, 6), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2),
+                     A.iadd3_imm(100, 100, 16, pg=P4, stall=1), A.iadd3_imm(R_CUR, R_CUR, 4, pg=P6, stall=1), A.iadd3_imm(R_CNT, R_CNT, 1, pg=P5, stall=1)]
+        else:
+            body += [pred_bits(st, 6), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), A.iadd3_imm(R_CUR, R_CUR, 4, pg=P6, stall=4), A.iadd3_imm(R_CNT, R_CNT, 1, pg=P5, stall=4),
+                     A.iadd3_imm(100, 100, 16, pg=P4, stall=4) if fix >= 2 else A.iadd3_imm(96, 96, 8, pg=P4, stall=4), A.iadd3_imm(R_CNT2, R_CNT2, 0xffffffff, pg=P4, stall=6), A.isetp_reg(3, 'NE', R_CNT2, A.RZ, pp=4, stall=13)]
         inner_bra = len(body); body.append(BP.bra_back(3, 7, (inner_top - (inner_bra + 1)) * 16))
         bsync_at = len(body); body.append(BP.bsync(0))
         body[bssy_at] = BP.bssy(0, (bsync_at + 1 - (bssy_at + 1)) * 16)
@@ -185,7 +200,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
     meta = {'stage': stage, 'remap': False, 'regmap': {}, 'top_reg': R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
             'outputs': sorted(set(s for s, _ in outs)), 'in_ptr': IN_PTR, 'section': sec[0][2], 'group_index': g, 'group_len': 19, 'groups': [g], 'sha256': sha, 'regs': 128,
-            'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
+            'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
     json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
     print('built %s stage %d: %d instructions of %d slots, group at %d, loop top %d, bra %d, sha256 %s' % (out, stage, loop_bra + 1 + len(outs) + 5, len(orig), g, top, loop_bra, sha))
     return out
@@ -194,6 +209,6 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True); a.add_argument('--bin', required=True); a.add_argument('--out', required=True)
-    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full')
+    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full')
     x = a.parse_args()
-    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix)
+    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched)
