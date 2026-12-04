@@ -38,7 +38,7 @@ def answers(j):
     out = []
     for l in j['launches']:
         r = l['per_block'][0]['res'][0]
-        out.append((r[0] & 1, round(f(r[4]), 4) if r[0] & 1 else None))
+        out.append((r[0] & 1, round(abs(f(r[4])), 4) if r[0] & 1 else None))   # R45 carries the sign bit of a candidate
     return out
 
 
