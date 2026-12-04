@@ -44,7 +44,7 @@ Ours and the references are medians of repeated launches in one process; RTNN is
 | Gowalla | 23 / 37 | step 2 | 0.47 / 0.45 | 0.49 / 0.46 | 159 |
 | Glove 3D | 7.2 / 6.6 | step 2 | 0.19 / 0.21 | 0.21 / 0.23 | 212 |
 Same pick as the CPU rule in all eight. The first sample launch costs 1.1 to 1.6 times a later one. Whole choice = gather (on the host), upload, clear, launch, read back, percentiles.
-**Cheaper than the CPU estimate by 400 to 2,000 times, but not free:** on Gowalla it costs more than a full kernel launch (0.49 against 0.29 ms). It pays back after about 7 (Porto), 15 (Gowalla) and 50 (Glove 3D, file order) launches. The counting program keeps its counter in global memory; a payload counter would likely be cheaper (not tried).
+**Cheaper than the CPU estimate by about 300 to 1,200 times, but not free:** on Gowalla it costs more than a full kernel launch (0.49 against 0.29 ms). It pays back after about 7 (Porto), 15 (Gowalla) and 50 (Glove 3D, file order) launches. The counting program keeps its counter in global memory; a payload counter would likely be cheaper (not tried).
 
 ## Predictions
 - B1 partly missed: ref-pay 6 to 16 percent faster than ref-mem (said 0 to 15); ref-mem only 3 to 7 percent faster than the counting reference (said 5 to 30).
