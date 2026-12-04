@@ -116,10 +116,10 @@ def ncu_():
             ours(TOP + '/k_time_s1', 'ncu_ours_%s_%s' % (name, g), ['--mode', 'real', '--stats-only', '--repeat', '1', '--ncu', ','.join(m), '--ncu-out', out] + opts(name, 8))
             out = '%s/ncu_optix_%s_%s_%s.csv' % (RAW, name, g, stamp())
             n, r, seed = INPUTS[name]
-            ours(TOP + '/k_time_s0', 'ncu_optix_%s_%s' % (name, g), ['--mode', 'real', '--stats-only', '--optix-only', '--ncu', ','.join(m), '--ncu-out', out, '--ncu-kernel', 'regex:raygen'] + opts(name, 8))
+            ours(TOP + '/k_time_s0', 'ncu_optix_%s_%s' % (name, g), ['--mode', 'real', '--stats-only', '--optix-only', '--ncu', ','.join(m), '--ncu-out', out, '--ncu-kernel', 'regex:optixLaunch'] + opts(name, 8))
             out = '%s/ncu_rtnn_%s_%s_%s.csv' % (RAW, name, g, stamp())
             idle()
-            p = subprocess.run(['timeout', '-k', '2', '30', CUDA + '/bin/ncu', '--cache-control', 'none', '--clock-control', 'none', '--kernel-name', 'regex:raygen', '--metrics', ','.join(m), '--csv', '--page', 'raw', '--log-file', out] + rtnn_cmd(name, f),
+            p = subprocess.run(['timeout', '-k', '2', '30', CUDA + '/bin/ncu', '--cache-control', 'none', '--clock-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', ','.join(m), '--csv', '--page', 'raw', '--log-file', out] + rtnn_cmd(name, f),
                                cwd=os.path.dirname(RTNN), env=dict(rtnn_env(), TMPDIR=os.path.expanduser('~/ncutmp')), capture_output=True, text=True)
             if p.returncode: sys.exit('STOP ncu rtnn %s' % (p.stdout + p.stderr)[-2000:])
             print(name, g, 'ok', flush=True)
