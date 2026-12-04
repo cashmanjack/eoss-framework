@@ -22,7 +22,7 @@
  ],
  "validated_note": {
   "580.196.11": "triton 2026-12-02: live OptiX code (memdump) byte identical to 580.178.04 for the GAS traversal group, its ISETP and all code from fnaddr-0x10000 to fnaddr-0xdca0; system libnvoptix matches the driver; IAS group, its ISETP and the code at its dump range rechecked 2026-12-03 (memdump --ias): identical to notes/q3/ias/ias_a.bin",
-  "580.178.04": "tethys 2026-11-16 (RTX 4090, system libnvoptix absent, extracted copy used): memdump of our own OptiX launch, GAS traversal group, its ISETP and all code from fnaddr-0x10000 to fnaddr-0xdca0 byte identical to the earlier dump; already validated on io and triton",
+  "580.178.04": "tethys 2026-11-16 (RTX 4090, system libnvoptix absent, extracted copy used): memdump of our own OptiX launch, GAS traversal group, its ISETP and all code from fnaddr-0x10000 to fnaddr-0xdca0 byte identical to the earlier dump; already validated on io and triton; tethys 2026-12-04 rechecked the same way before the F614 TTU series (group, ISETP and fnaddr-0x10000 to 0xdca0 identical; probe_placement 0 mismatches)",
   "580.196.07": "triton 2026-11-16: live OptiX code (memdump) byte identical to 580.178.04 for the GAS traversal group and the IAS prelude, group and following code; system libnvoptix matches the driver",
   "580.126.09": "pc14 2026-11-19: OptiX launch plus memdump only (no TTU code of ours); NOT validated for TTU runs"
  }
