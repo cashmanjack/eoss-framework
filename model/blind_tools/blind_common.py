@@ -56,6 +56,26 @@ def six(x):
     """6 significant digits (the push scan flags long digit runs)."""
     return float('%.6g' % x) if isinstance(x, float) else x
 
+# ---------------------------------------------------------------- RTNN builds (RULE.md revision 2.7): no probe or recorder code in anything that is timed
+CLEAN_RTNN = os.path.expanduser('~/thirdparty/blind/rtnn_clean_20261204T203117')   # k5, k50, k128 and k5_stub, k50_stub, k128_stub (built with notes/rebuild/rtnn_clean.sh)
+def clean_rtnn(K, stub=False): return '%s/k%d%s/bin/optixNSearch' % (CLEAN_RTNN, K, '_stub' if stub else '')
+
+def require_clean(exe):
+    """Refuse an RTNN build that holds probe or recorder code: host strings of the binary, and the device sources it compiles at run time. Returns the hashes recorded."""
+    if not os.path.exists(exe): raise SystemExit('no such RTNN build: %s: refusing' % exe)
+    data = open(exe, 'rb').read()
+    hit = [s for s in (b'LHOUT', b'LHSAMPLE', b'RTNN_REC', b'RTNN_QCAP') if s in data]
+    cfg = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(exe))), 'sampleConfig.h')
+    m = re.search(r'#define SAMPLES_DIR "([^"]+)"', open(cfg).read()) if os.path.exists(cfg) else None
+    if not m: raise SystemExit('%s: cannot find the source tree of this build (sampleConfig.h): refusing' % exe)
+    src = {}
+    for n in ('geometry.cu', 'camera.cu'):
+        p = os.path.join(m.group(1), 'optixNSearch', n); text = open(p, 'rb').read()
+        hit += [s for s in (b'CB_BEGIN', b'lh_enter', b'rec_cand', b'rec_clk', b'cbclk') if s in text]
+        src[n] = sha12(p)
+    if hit: raise SystemExit('%s is a probe or recorder build (%s): refusing (RULE.md revision 2.7)' % (exe, ', '.join(sorted({h.decode() for h in hit}))))
+    return dict(binary_sha12=sha12(exe), device_sources=src)
+
 # ---------------------------------------------------------------- RTNN input (RULE.md revision 2.4, F604): comma conversion and load check
 # RTNN reads each line with sscanf "%lf,%lf,%lf" into a 1024 byte buffer and does not check the result: on a space separated file it silently builds (x, 0, 0).
 

@@ -4,7 +4,7 @@
     blind_primary.py predict   NAME --data D [same]            (CPU only; needs the committed and pushed calibration file)
     blind_primary.py measure   NAME --data D [same]            (full runs; needs committed and pushed calibration AND prediction files)
     blind_primary.py score     NAME [--dry-run]                (CPU only)
-  common options: --gpu 1  --sm N  --no-push  --no-commit  --dry-run  and build paths (defaults are the tethys builds used for the 2026-11-24 baselines).
+  common options: --gpu 1  --sm N  --no-push  --no-commit  --dry-run  and build paths (RTNN defaults: the clean builds of RULE.md revision 2.7; the others are the builds of the 2026-11-24 baselines).
 
 Every step writes a file that is never overwritten, commits it and pushes it before the next step may run (guards below). The only GPU runs before the predictions are the
 sample procedures of RULE.md and the Arkade reference launch. All constants are in model/FROZEN.md; the frozen model_v1_rtnn.py is imported, not copied."""
@@ -31,8 +31,8 @@ def args():
     ap.add_argument('--tk-bin', default=TP + '/div1/tk/ark/b/sample03-trueknn'); ap.add_argument('--ark-probe', default=TP + '/blind/ark_probe/sample01-knn')
     ap.add_argument('--ark-ref', default=TP + '/base_data/ark2e5.txt'); ap.add_argument('--knn-orig', default=TP + '/blind/knn_orig'); ap.add_argument('--knn-reg', default=TP + '/blind/knn_reg')
     a = ap.parse_args()
-    if not a.rtnn: a.rtnn = ['50=' + TP + '/div1/rtnn/src/build/bin/optixNSearch']
-    if not a.rtnn_stub: a.rtnn_stub = ['50=' + TP + '/div1_stub/rtnn/src/build/bin/optixNSearch']
+    if not a.rtnn: a.rtnn = ['50=' + bc.clean_rtnn(50)]
+    if not a.rtnn_stub: a.rtnn_stub = ['50=' + bc.clean_rtnn(50, stub=True)]
     return a
 A = args(); os.environ['BASE_GPU'] = A.gpu
 sys.path.insert(0, os.path.join(bc.REPO, 'ttu', 'bench', 'Base_1')); import base_common as B
@@ -40,6 +40,7 @@ LABEL = 'DRY RUN' if A.dry_run else 'BLIND'
 OUT = os.path.join(bc.REPO, 'model', 'blind', ('dry_run_' if A.dry_run else '') + A.name)
 KS = [int(k) for k in A.ks.split(',')]; MAPS = [m for m in A.mappings.split(',') if m]
 RT = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn}; RTS = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn_stub}
+RTNN_BUILDS = {'%s K %d' % (kind, K): bc.require_clean(p) for kind, d in (('real', RT), ('stub', RTS)) for K, p in d.items()} if A.step != 'score' else {}
 TS = time.strftime('%Y%m%dT%H%M%S'); SCR = '/dev/shm/blind_%s_%d' % (A.name, os.getpid())
 
 # ---------------------------------------------------------------- data and replay (CPU)
@@ -81,7 +82,7 @@ def commit(paths, msg):
 def common_doc(step):
     return dict(label=LABEL, name=A.name, step=step, ts=TS, data=os.path.basename(A.data) if A.data else None, data_sha256_12=bc.sha12(A.data) if A.data else None,
                 gpu=B.gpu_info(), sm=bc.sm_for(A.gpu, A.sm), clk=CLK, repo_head=bc.short_head(), rule_sha12=bc.sha12(os.path.join(bc.REPO, 'model', 'blind', 'RULE.md')),
-                frozen_files_checked=len(bc.verify_frozen()), tool_sha12=bc.sha12(os.path.abspath(__file__)), seeds=SEEDS)
+                frozen_files_checked=len(bc.verify_frozen()), tool_sha12=bc.sha12(os.path.abspath(__file__)), seeds=SEEDS, rtnn_builds=RTNN_BUILDS)
 def warm_ready():
     w = '/dev/shm/blind_warm'
     if not os.path.exists(w):

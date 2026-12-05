@@ -12,7 +12,7 @@ HOME = os.path.expanduser('~'); TP = HOME + '/thirdparty'; B.WARM_BIN = '/dev/sh
 if not os.path.exists(B.WARM_BIN): bc.sh([HOME + '/opt/cuda-12.8/bin/nvcc', '-O2', '-arch=sm_89', '-o', B.WARM_BIN, os.path.join(bc.REPO, 'ttu', 'bench', 'Base_1', 'warm.cu')])
 pts = np.array([l.replace(',', ' ').split() for l in open(a.data).read().splitlines() if l.strip()], dtype=np.float64); N = len(pts); tree = cKDTree(pts)
 q = pts[np.random.default_rng(5).choice(N, 3000, replace=False)]; r = float(np.quantile(tree.query(q, k=a.k + 1, workers=-1)[0][:, a.k], 0.99)); sm = bc.sm_for(a.gpu); lines = [l for l in open(a.data).read().splitlines() if l.strip()]
-real = TP + '/div1/rtnn/src/build/bin/optixNSearch'; stub = TP + '/div1_stub/rtnn/src/build/bin/optixNSearch'; out = dict(label='DIAGNOSTIC (dry run dataset)', mode=a.mode, data=os.path.basename(a.data), N=N, K=a.k, radius=r, sm=sm, rows={})
+real = bc.clean_rtnn(a.k); stub = bc.clean_rtnn(a.k, stub=True); bc.require_clean(real); bc.require_clean(stub); out = dict(label='DIAGNOSTIC (dry run dataset)', mode=a.mode, data=os.path.basename(a.data), N=N, K=a.k, radius=r, sm=sm, rows={})
 for fr in [float(x) for x in a.fracs.split(',')]:
     nq = N if fr >= 1 else max(32, int(round(fr * N))); idx = np.sort(np.random.default_rng(11).choice(N, nq, replace=False)); qf = '/dev/shm/diag_q_%d.csv' % os.getpid()
     open(qf, 'w').write('\n'.join(lines[i] for i in idx) + '\n'); Cm = float(tree.query_ball_point(pts[idx], r, p=np.inf, return_length=True, workers=-1).mean()); res = {}

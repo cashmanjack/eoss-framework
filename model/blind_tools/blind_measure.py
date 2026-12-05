@@ -31,6 +31,8 @@ def main():
     v2 = bc.need_v2(out, label, P['data_sha256_12'], {K: P['pred'][str(K)]['radius'] for K in P['ks']})      # RULE.md revision 2.5
     builds = {}
     for s in a.rtnn: k, p = s.split('=', 1); builds[int(k)] = p
+    if not builds: builds = {K: bc.clean_rtnn(K) for K in P['ks'] if os.path.exists(bc.clean_rtnn(K))}      # RULE.md revision 2.7
+    checked_builds = {str(k): bc.require_clean(p) for k, p in builds.items()}
     warm = '/dev/shm/blind_warm'
     if not os.path.exists(warm):
         r = bc.sh([os.path.expanduser('~/opt/cuda-12.8/bin/nvcc'), '-O2', '-arch=sm_89', '-o', warm, os.path.join(bc.REPO, 'ttu', 'bench', 'Base_1', 'warm.cu')])
@@ -59,7 +61,7 @@ def main():
         print('K %d %s mode: search compute median %s ms (%d runs used, %d excluded below full clock, %d attempts)' % (K, mode, res_[str(K)]['search_ms_median'], len(good), bc.n_excluded(runs), res_[str(K)]['attempts']), flush=True)
     os.remove(comma)
     doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)',
-               tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res, rows_knn=res_knn)
+               rtnn_builds=checked_builds, tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res, rows_knn=res_knn)
     mj = os.path.join(out, 'measured_%s.json' % ts)
     with open(mj, 'x') as f: json.dump(doc, f, indent=1)
     if a.no_commit: print('written (no commit):', mj); return

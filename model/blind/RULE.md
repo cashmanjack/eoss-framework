@@ -171,3 +171,21 @@ fb73569757e8  model/blind_tools/blind_primary.py
 9218de0ace09  model/blind_tools/blind_density.py
 fc87937e20fe  ttu/bench/Base_1/base_common.py
 ```
+
+## Revision 2.7 (2026-12-04, triton, before any blind dataset exists): RTNN is timed with clean builds; a tool revision, not a model revision
+
+Asked for by Jack, 2026-12-04. **Reason (F551).** The tools' default RTNN and RTNN stub builds were our lane probe trees with the probe switched off. A switched off probe is not free: those builds are slower than a build without it, so the calibration (real minus stub) and the measured times would both have been of a program that RTNN is not.
+
+1. The default builds of `blind_primary.py` and `diag_sample_size.py` are now `bc.clean_rtnn(K)` and `bc.clean_rtnn(K, stub=True)`; `blind_measure.py` uses them when no `--rtnn` is given. Builds exist for K 5, 50 and 128, real and stub, in `~/thirdparty/blind/rtnn_clean_20261204T203117`.
+2. A clean build is the RTNN tree with build compatibility edits, a memory size override, a launch event timer (the `KERNEL queries` line) and host side dumps that act only when an environment variable is set (the BVH and query dumps of items 4 and 2.4, and the result lists). Its device sources equal those of the builds behind the fair table. The stub is the same tree with the one F216 stub line. Recipe: `notes/rebuild/rtnn_clean.sh`. The load check runs on the binary that is timed, as before.
+3. Every RTNN build given to a tool is checked (`bc.require_clean`): a binary or a device source holding probe or recorder code is refused. Output files record the binary and device source hashes.
+4. Not changed: constants, forms, seeds, sample sizes, radius rule, clock rule, scoring. The model files and their hashes are unchanged. TrueKNN and Arkade procedures still use their recorder builds (the frozen procedures read the recorder); this revision does not cover them.
+
+Tool hashes at this revision (replace those of 2.6 for these files):
+
+```
+be63dd811a56  model/blind_tools/blind_common.py
+972efa569d98  model/blind_tools/blind_measure.py
+aac829c2c8a0  model/blind_tools/blind_primary.py
+2309a80b1b72  model/blind_tools/diag_sample_size.py
+```
