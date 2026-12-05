@@ -7,7 +7,7 @@ sys.path.insert(0, HERE + '/../Base_1')
 os.environ['BASE_GPU'] = '1'
 import base_common as B  # noqa: E402
 TOP = '/dev/shm/dir'
-DT = np.dtype([('n', '<u4', 3), ('pad', '<u4'), ('h', '<u8', 3)])
+DT = np.dtype([('n', '<u4', 3), ('pad', '<u4'), ('h', '<u8', 3), ('nk', '<u4', 2), ('hk', '<u8', 2)])
 
 
 def build():
@@ -50,6 +50,10 @@ def go():
                 row[lab] = dict(any=int(np.logical_or.reduce([diff(D[0], D[i], 'h', j) | diff(D[0], D[i], 'n', j) for i in (1, 2, 3)]).sum()),
                                 vs_x=[int((diff(D[0], D[i], 'h', j) | diff(D[0], D[i], 'n', j)).sum()) for i in (1, 2, 3)],
                                 mean_n=[float(D[i]['n'][:, j].mean()) for i in range(4)])
+            for j, k in enumerate((5, 50)):
+                row['list%d' % k] = dict(any=int(np.logical_or.reduce([diff(D[0], D[i], 'hk', j) for i in (1, 2, 3)]).sum()),
+                                         vs_x=[int(diff(D[0], D[i], 'hk', j).sum()) for i in (1, 2, 3)],
+                                         done_changes=int(np.logical_or.reduce([(D[0]['nk'][:, j] >= k) != (D[i]['nk'][:, j] >= k) for i in (1, 2, 3)]).sum()))
             row['outside_box_offered'] = [int((D[i]['n'][:, 0] - D[i]['n'][:, 1]).sum()) for i in range(4)]
             res['%s_K%d' % (name, K)] = row
             print(name, K, json.dumps(row), flush=True)

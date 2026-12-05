@@ -1,0 +1,497 @@
+[
+ {
+  "data": "uni1m",
+  "k": 5,
+  "r0": "0.001834",
+  "input": {
+   "path": "/dev/shm/priorfix/uni1m.csv",
+   "bytes": 36000142
+  },
+  "runs": {
+   "x": {
+    "rounds": 5,
+    "left": [
+     1000000,
+     999920,
+     764623,
+     62,
+     0
+    ],
+    "wall_s": 1.7847,
+    "empty_slots": 0
+   },
+   "x2": {
+    "rounds": 5,
+    "left": [
+     1000000,
+     999920,
+     764623,
+     62,
+     0
+    ],
+    "wall_s": 1.6516,
+    "empty_slots": 0,
+    "differ_distances": 0,
+    "differ_index_set": 0,
+    "differ_index_only": 0
+   },
+   "y": {
+    "rounds": 5,
+    "left": [
+     1000000,
+     999917,
+     764609,
+     62,
+     0
+    ],
+    "wall_s": 1.7735,
+    "empty_slots": 0,
+    "differ_distances": 7046,
+    "differ_index_set": 7046,
+    "differ_index_only": 0
+   },
+   "z": {
+    "rounds": 5,
+    "left": [
+     1000000,
+     999919,
+     764556,
+     62,
+     0
+    ],
+    "wall_s": 1.7682,
+    "empty_slots": 0,
+    "differ_distances": 7114,
+    "differ_index_set": 7114,
+    "differ_index_only": 0
+   },
+   "rand": {
+    "rounds": 5,
+    "left": [
+     1000000,
+     999919,
+     764468,
+     62,
+     0
+    ],
+    "wall_s": 1.8102,
+    "empty_slots": 0,
+    "differ_distances": 5661,
+    "differ_index_set": 5661,
+    "differ_index_only": 0
+   }
+  },
+  "any_dir_distances": 11336,
+  "any_dir_index_set": 11336
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "r0": "0.001834",
+  "input": {
+   "path": "/dev/shm/priorfix/uni1m.csv",
+   "bytes": 36000142
+  },
+  "runs": {
+   "x": {
+    "rounds": 6,
+    "left": [
+     1000000,
+     1000000,
+     1000000,
+     999983,
+     48,
+     0
+    ],
+    "wall_s": 5.3689,
+    "empty_slots": 0
+   },
+   "x2": {
+    "rounds": 6,
+    "left": [
+     1000000,
+     1000000,
+     1000000,
+     999983,
+     48,
+     0
+    ],
+    "wall_s": 5.3923,
+    "empty_slots": 0,
+    "differ_distances": 0,
+    "differ_index_set": 0,
+    "differ_index_only": 0
+   },
+   "y": {
+    "rounds": 6,
+    "left": [
+     1000000,
+     1000000,
+     1000000,
+     999981,
+     49,
+     0
+    ],
+    "wall_s": 5.4038,
+    "empty_slots": 0,
+    "differ_distances": 253,
+    "differ_index_set": 253,
+    "differ_index_only": 0
+   },
+   "z": {
+    "rounds": 6,
+    "left": [
+     1000000,
+     1000000,
+     1000000,
+     999984,
+     49,
+     0
+    ],
+    "wall_s": 5.3504,
+    "empty_slots": 0,
+    "differ_distances": 251,
+    "differ_index_set": 251,
+    "differ_index_only": 0
+   },
+   "rand": {
+    "rounds": 6,
+    "left": [
+     1000000,
+     1000000,
+     1000000,
+     999981,
+     49,
+     0
+    ],
+    "wall_s": 5.3737,
+    "empty_slots": 0,
+    "differ_distances": 182,
+    "differ_index_set": 182,
+    "differ_index_only": 0
+   }
+  },
+  "any_dir_distances": 359,
+  "any_dir_index_set": 359
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "r0": "0.000009",
+  "input": {
+   "path": "/dev/shm/boxcost/porto1m.csv",
+   "bytes": 21776953
+  },
+  "runs": {
+   "x": {
+    "rounds": 20,
+    "left": [
+     873562,
+     519046,
+     287133,
+     130275,
+     62051,
+     33311,
+     18050,
+     9857,
+     5011,
+     2213,
+     587,
+     8,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 2.8251,
+    "empty_slots": 0
+   },
+   "x2": {
+    "rounds": 20,
+    "left": [
+     873562,
+     519046,
+     287133,
+     130275,
+     62051,
+     33311,
+     18050,
+     9857,
+     5011,
+     2213,
+     587,
+     8,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 2.8437,
+    "empty_slots": 0,
+    "differ_distances": 0,
+    "differ_index_set": 0,
+    "differ_index_only": 0
+   },
+   "y": {
+    "rounds": 20,
+    "left": [
+     873580,
+     519046,
+     287137,
+     130487,
+     62045,
+     33306,
+     18057,
+     9866,
+     5023,
+     2209,
+     588,
+     8,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 2.8457,
+    "empty_slots": 0,
+    "differ_distances": 333,
+    "differ_index_set": 338,
+    "differ_index_only": 5
+   },
+   "z": {
+    "rounds": 20,
+    "left": [
+     873581,
+     519046,
+     287139,
+     130488,
+     62064,
+     33333,
+     18078,
+     9881,
+     5032,
+     2222,
+     588,
+     8,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 2.8272,
+    "empty_slots": 0,
+    "differ_distances": 268,
+    "differ_index_set": 273,
+    "differ_index_only": 5
+   },
+   "rand": {
+    "rounds": 20,
+    "left": [
+     873579,
+     519046,
+     287137,
+     130460,
+     62063,
+     33328,
+     18070,
+     9872,
+     5023,
+     2214,
+     587,
+     8,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 2.836,
+    "empty_slots": 0,
+    "differ_distances": 255,
+    "differ_index_set": 259,
+    "differ_index_only": 4
+   }
+  },
+  "any_dir_distances": 345,
+  "any_dir_index_set": 350
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "r0": "0.000009",
+  "input": {
+   "path": "/dev/shm/boxcost/porto1m.csv",
+   "bytes": 21776953
+  },
+  "runs": {
+   "x": {
+    "rounds": 20,
+    "left": [
+     999212,
+     968256,
+     857581,
+     595093,
+     300754,
+     159172,
+     84318,
+     43126,
+     23791,
+     12607,
+     6786,
+     3559,
+     1438,
+     452,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 8.5271,
+    "empty_slots": 0
+   },
+   "x2": {
+    "rounds": 20,
+    "left": [
+     999212,
+     968256,
+     857581,
+     595093,
+     300754,
+     159172,
+     84318,
+     43126,
+     23791,
+     12607,
+     6786,
+     3559,
+     1438,
+     452,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 8.4629,
+    "empty_slots": 0,
+    "differ_distances": 0,
+    "differ_index_set": 0,
+    "differ_index_only": 0
+   },
+   "y": {
+    "rounds": 20,
+    "left": [
+     999212,
+     968256,
+     857581,
+     595186,
+     300754,
+     159181,
+     84357,
+     43146,
+     23815,
+     12614,
+     6781,
+     3561,
+     1432,
+     450,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 8.4201,
+    "empty_slots": 0,
+    "differ_distances": 3084,
+    "differ_index_set": 3090,
+    "differ_index_only": 6
+   },
+   "z": {
+    "rounds": 20,
+    "left": [
+     999212,
+     968256,
+     857581,
+     595186,
+     300754,
+     159183,
+     84449,
+     43201,
+     23851,
+     12626,
+     6803,
+     3567,
+     1440,
+     453,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 8.5546,
+    "empty_slots": 0,
+    "differ_distances": 1919,
+    "differ_index_set": 1925,
+    "differ_index_only": 6
+   },
+   "rand": {
+    "rounds": 20,
+    "left": [
+     999212,
+     968256,
+     857581,
+     595183,
+     300754,
+     159182,
+     84428,
+     43168,
+     23817,
+     12614,
+     6783,
+     3559,
+     1438,
+     453,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0
+    ],
+    "wall_s": 8.4614,
+    "empty_slots": 0,
+    "differ_distances": 1836,
+    "differ_index_set": 1842,
+    "differ_index_only": 6
+   }
+  },
+  "any_dir_distances": 3094,
+  "any_dir_index_set": 3100
+ }
+]

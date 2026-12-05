@@ -1,0 +1,166 @@
+[
+ {
+  "data": "uni1m",
+  "k": 5,
+  "r0": "0.001834",
+  "input": {
+   "path": "/dev/shm/priorfix/uni1m.csv",
+   "bytes": 36000142
+  },
+  "runs": {
+   "x": {
+    "right": 921122,
+    "wrong": 78878,
+    "wrong_strict": 78880,
+    "invalid": 0,
+    "wall_s": 1.6942
+   },
+   "y": {
+    "right": 921094,
+    "wrong": 78906,
+    "wrong_strict": 78908,
+    "invalid": 0,
+    "wall_s": 1.6635
+   },
+   "z": {
+    "right": 920996,
+    "wrong": 79004,
+    "wrong_strict": 79006,
+    "invalid": 0,
+    "wall_s": 1.6634
+   },
+   "rand": {
+    "right": 920985,
+    "wrong": 79015,
+    "wrong_strict": 79017,
+    "invalid": 0,
+    "wall_s": 1.6778
+   }
+  },
+  "wrong_in_all_four": 74525,
+  "wrong_in_any": 84328
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "r0": "0.001834",
+  "input": {
+   "path": "/dev/shm/priorfix/uni1m.csv",
+   "bytes": 36000142
+  },
+  "runs": {
+   "x": {
+    "right": 998570,
+    "wrong": 1430,
+    "wrong_strict": 1431,
+    "invalid": 0,
+    "wall_s": 5.4064
+   },
+   "y": {
+    "right": 998542,
+    "wrong": 1458,
+    "wrong_strict": 1459,
+    "invalid": 0,
+    "wall_s": 5.4209
+   },
+   "z": {
+    "right": 998547,
+    "wrong": 1453,
+    "wrong_strict": 1454,
+    "invalid": 0,
+    "wall_s": 5.3881
+   },
+   "rand": {
+    "right": 998567,
+    "wrong": 1433,
+    "wrong_strict": 1434,
+    "invalid": 0,
+    "wall_s": 5.412
+   }
+  },
+  "wrong_in_all_four": 1349,
+  "wrong_in_any": 1501
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "r0": "0.000009",
+  "input": {
+   "path": "/dev/shm/boxcost/porto1m.csv",
+   "bytes": 21776953
+  },
+  "runs": {
+   "x": {
+    "right": 943598,
+    "wrong": 56402,
+    "wrong_strict": 56402,
+    "invalid": 0,
+    "wall_s": 2.8467
+   },
+   "y": {
+    "right": 943555,
+    "wrong": 56445,
+    "wrong_strict": 56445,
+    "invalid": 0,
+    "wall_s": 2.8568
+   },
+   "z": {
+    "right": 943552,
+    "wrong": 56448,
+    "wrong_strict": 56448,
+    "invalid": 0,
+    "wall_s": 2.8441
+   },
+   "rand": {
+    "right": 943551,
+    "wrong": 56449,
+    "wrong_strict": 56449,
+    "invalid": 0,
+    "wall_s": 3.4322
+   }
+  },
+  "wrong_in_all_four": 56273,
+  "wrong_in_any": 56576
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "r0": "0.000009",
+  "input": {
+   "path": "/dev/shm/boxcost/porto1m.csv",
+   "bytes": 21776953
+  },
+  "runs": {
+   "x": {
+    "right": 879657,
+    "wrong": 120343,
+    "wrong_strict": 120343,
+    "invalid": 0,
+    "wall_s": 8.4562
+   },
+   "y": {
+    "right": 879607,
+    "wrong": 120393,
+    "wrong_strict": 120393,
+    "invalid": 0,
+    "wall_s": 8.4643
+   },
+   "z": {
+    "right": 879620,
+    "wrong": 120380,
+    "wrong_strict": 120380,
+    "invalid": 0,
+    "wall_s": 8.5815
+   },
+   "rand": {
+    "right": 879602,
+    "wrong": 120398,
+    "wrong_strict": 120398,
+    "invalid": 0,
+    "wall_s": 8.5747
+   }
+  },
+  "wrong_in_all_four": 119773,
+  "wrong_in_any": 120942
+ }
+]

@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     OptixShaderBindingTable sbt{}; sbt.raygenRecord = dr; sbt.missRecordBase = dr + sizeof(Rec); sbt.missRecordStrideInBytes = sizeof(Rec); sbt.missRecordCount = 1;
     sbt.hitgroupRecordBase = dr + 2 * sizeof(Rec); sbt.hitgroupRecordStrideInBytes = sizeof(Rec); sbt.hitgroupRecordCount = 1;
     const unsigned CH = 32768;
-    Params p{}; p.handle = h; p.pts = (const float4 *)dpts; p.r = R; p.stride = 1; CK(cudaMalloc((void **)&p.out, sizeof(Out) * CH));
+    Params p{}; p.handle = h; p.pts = (const float4 *)dpts; p.r = R; p.stride = 1; CK(cudaMalloc((void **)&p.out, sizeof(Out) * CH)); CK(cudaMalloc((void **)&p.list, sizeof(List) * CH));
     CUdeviceptr dp; CK(cudaMalloc((void **)&dp, sizeof p)); std::vector<Out> o(CH);
     for (int dir = 0; dir < 5; ++dir) {
         const std::string name = std::string(argv[5]) + "_d" + std::to_string(dir) + ".bin"; FILE *of = fopen(name.c_str(), "wbx"); if (!of) return 5;
