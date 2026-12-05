@@ -155,11 +155,20 @@ int main(int argc, char **argv)
     unsigned gflags = OPTIX_GEOMETRY_FLAG_NONE; OptixBuildInput bi{}; bi.type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES;
     bi.customPrimitiveArray.aabbBuffers = &dbb; bi.customPrimitiveArray.numPrimitives = npts; bi.customPrimitiveArray.strideInBytes = 24; bi.customPrimitiveArray.flags = &gflags; bi.customPrimitiveArray.numSbtRecords = 1;
     OptixAccelBuildOptions ao{}; ao.buildFlags = knn_tree ? (OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE) : OPTIX_BUILD_FLAG_NONE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
+    if (const char *bf = getenv("RTNN_BUILD_FLAGS")) ao.buildFlags = (unsigned)atoi(bf);   // build options study (2026-12-05): OptixBuildFlags as a number; ALLOW_COMPACTION (2) also compacts
     OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi, 1, &bs));
     CUdeviceptr tmp, gas; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes));
     { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }   // the kernel advances the record pointer in 32 bits: keep the GAS inside one 4 GB window
       for (auto h_ : held) cudaFree((void *)h_); }
-    OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+    OptixTraversableHandle h; CUdeviceptr dcs; CK(cudaMalloc((void **)&dcs, 8)); OptixAccelEmitDesc em{}; em.result = dcs; em.type = OPTIX_PROPERTY_TYPE_COMPACTED_SIZE; const bool compaction = (ao.buildFlags & OPTIX_BUILD_FLAG_ALLOW_COMPACTION) != 0;
+    OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, compaction ? &em : nullptr, compaction ? 1 : 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+    if (compaction) {   // compacted copy, again inside one 4 GB window; the original is freed
+        unsigned long long cs = 0; CK(cudaMemcpy(&cs, (void *)dcs, 8, cudaMemcpyDeviceToHost));
+        CUdeviceptr small = 0; std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&small, cs)); if (((unsigned long long)small & 0xffffffffull) + cs + 4096 < 0x100000000ull) break; held.push_back(small); }
+        for (auto h_ : held) cudaFree((void *)h_);
+        OptixTraversableHandle h2; OX(optixAccelCompact(ctx, 0, h, small, cs, &h2)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)gas));
+        printf("compacted: %zu -> %llu bytes\n", (size_t)bs.outputSizeInBytes, cs); gas = small; h = h2; bs.outputSizeInBytes = cs;
+    } else printf("gas bytes: %zu\n", (size_t)bs.outputSizeInBytes);
     if (const char *lk = getenv("RTNN_LEAF_KEEP")) {   // Leaf slot cost (2026-12-04): only a fraction of the leaf slot boxes stays in reach; the others move to the far grid cell of their node. Both OptiX and the rehosted kernel traverse this tree. Off unless set.
         const double keep = atof(lk);
         std::vector<unsigned char> b(bs.outputSizeInBytes); CK(cudaMemcpy(b.data(), (void *)gas, b.size(), cudaMemcpyDeviceToHost));
