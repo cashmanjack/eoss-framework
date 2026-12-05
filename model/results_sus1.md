@@ -15,7 +15,7 @@ Same measure in both (sum over SMs of solo span over paired span, one session pe
 | s = 1 (random) | 1.06 | 2.00 | 0.73 |
 
 - **Divergent sibling pairs are NOT below one SM.** 0.62 to 0.84 was an artifact of the burst measure. F535's pair column is withdrawn; its L1 sector counts stand (counts, not rates). Why the burst measure undershoots was not examined.
-- Identical rays: 1.02 on the long miss rays, 1.30 on the short hit rays; both are sustained, so the spread among scenes is real. A reading, NOT tested: with short sessions one SM is not entirely limited by the unit.
+- Identical rays: 1.02 on the par:256 scene (long queries; its rays miss), 1.30 on the soup scene (short queries; its rays hit); both are sustained, so the spread among scenes is real. NOTE (2026-12-05, F641, model/sibhit/results.md): this is NOT a hit against miss difference. On one scene misses and hits both give 1.30; the query length (256 triangles on the ray) is what gives about 1.0. The words miss and hit in the table below only describe the two scenes. A reading, NOT tested: with short sessions one SM is not entirely limited by the unit.
 
 ## Cause test (structure = two identical copies of the soup; sibling traces the same rays, other rays in the same copy, or the rays moved to the other copy)
 | s | arm | rate (one SM, 20 warps = 1) | unit L1 sectors per ray | unit L1 hit rate |

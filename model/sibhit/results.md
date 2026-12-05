@@ -31,6 +31,9 @@ Pair rate = rays per time in units of one SM. "Sibling" = the two SMs of a TPC; 
 - One SM alone does about 42 rays per µs for every short query, whatever its work. Something per SM other than the traversal work sets that (not identified: the unit's cost per session, or this kernel's own loads and stores). So 1.30 is a ratio of two limits and not a property of hits.
 - A reading that fits, not tested: the two siblings share a capacity that shrinks with traversal work (about 55 rays per µs for short queries, 48 at 64 triangles, 13 at 256).
 
+## Note added 2026-12-05 (F643, model/shortq/results.md)
+The 42 rays per microsecond is set by this kernel's own 56 byte store per ray (one 16 byte record gives about 105). The short query pair ratios here are therefore ratios of a kernel limit, not of the traversal unit.
+
 ## Limits
 "Returned and never committed" was not run: the existing loop kernel always commits. Triangle tests per ray were not counted; N is the scene's triangle count. The 64 layer scene's tree was not dumped. One GPU.
 
