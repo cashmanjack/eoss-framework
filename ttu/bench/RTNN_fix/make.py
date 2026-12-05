@@ -39,6 +39,8 @@ LAUNCH_END = '        1           // launch depth\n    ) );\n'
 
 def common(d):
     n = d + '/src/optixNSearch/'
+    s = open(n + 'sort.cpp').read(); open(n + 'sort.cpp', 'w').write('#include <thrust/host_vector.h>\n' + s)   # compatibility (CUDA 12.8), all three builds
+    sub(n + 'geometry.cu', '#include "helpers.h"\n', '#include "helpers.h"\n__device__ __forceinline__ float uint_as_float(unsigned int x) { return __uint_as_float(x); }\n__device__ __forceinline__ unsigned int float_as_uint(float x) { return __float_as_uint(x); }\n')   # compatibility, all three builds
     sub(n + 'optix.cpp', '    OPTIX_CHECK( optixLaunch(\n        state.pipeline[batch_id],',
         '    if (!g_ev0) { CUDA_CHECK( cudaEventCreate(&g_ev0) ); CUDA_CHECK( cudaEventCreate(&g_ev1) ); }\n    CUDA_CHECK( cudaEventRecord(g_ev0, state.stream[batch_id]) );\n    OPTIX_CHECK( optixLaunch(\n        state.pipeline[batch_id],')
     sub(n + 'optix.cpp', LAUNCH_END, LAUNCH_END + '    CUDA_CHECK( cudaEventRecord(g_ev1, state.stream[batch_id]) );\n')
@@ -66,7 +68,7 @@ for name, mods in (('base', []), ('once', [once]), ('fast', [fast])):
     for f in [common] + mods: f(d)
     b = d + '/build'; os.makedirs(b)
     env = dict(os.environ, PATH=H + '/opt/cuda-12.8/bin:' + os.environ['PATH'])
-    for c in (['cmake', d + '/src', '-DCMAKE_BUILD_TYPE=Release', '-DCUDA_TOOLKIT_ROOT_DIR=' + H + '/opt/cuda-12.8', '-DCMAKE_CXX_COMPILER=' + H + '/thirdparty/div1/cxx.sh', '-DOptiX_INSTALL_DIR=' + d], ['make', '-j16']):
+    for c in (['cmake', d + '/src', '-DCMAKE_BUILD_TYPE=Release', '-DKNN=50', '-DCUDA_TOOLKIT_ROOT_DIR=' + H + '/opt/cuda-12.8', '-DCMAKE_CXX_COMPILER=' + H + '/thirdparty/div1/cxx.sh', '-DOptiX_INSTALL_DIR=' + d], ['make', '-j16']):
         p = subprocess.run(c, cwd=b, env=env, capture_output=True, text=True)
         if p.returncode: sys.exit(name + ' build failed\n' + p.stdout[-3000:] + p.stderr[-3000:])
     print(name, 'built', os.path.exists(b + '/bin/optixNSearch'), flush=True)
