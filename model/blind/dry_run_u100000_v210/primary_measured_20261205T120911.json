@@ -1,0 +1,686 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v210",
+ "step": "measure",
+ "ts": "20261205T120911",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "sm": 142,
+ "clk": 2500000000.0,
+ "repo_head": "d942f4b",
+ "rule_sha12": "44d713046ae1",
+ "frozen_files_checked": 8,
+ "tool_sha12": "e014e8f3bad6",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "rtnn_builds": {
+  "real K 50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "stub K 50": {
+   "binary_sha12": "9eb178e8aaf8",
+   "device_sources": {
+    "geometry.cu": "c6b90c125a1d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "v2_predictions": {
+  "file": "model/blind/dry_run_u100000_v210/v2_predictions_20261205T120700.json",
+  "commit": "9b1f9fe"
+ },
+ "v3_predictions": {
+  "file": "model/blind/dry_run_u100000_v210/v3_predictions_20261205T120657.json",
+  "commit": "57ef354"
+ },
+ "N": 100000,
+ "predictions_file": "model/blind/dry_run_u100000_v210/primary_predictions_20261205T120821.json",
+ "predictions_commit": "098be4b",
+ "calibration_commit": "661dde2",
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "rtnn": {
+  "50": {
+   "load_check": {
+    "sorted": {
+     "points": 100000,
+     "queries": 100000,
+     "all_equal": true
+    },
+    "unsorted": {
+     "points": 100000,
+     "queries": 100000,
+     "all_equal": true
+    }
+   },
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.5605,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2565,
+      "median": 2565,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2385
+     ],
+     "search_ms": 0.496259,
+     "kernel_ms": 0.3932
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.5636,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.909,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 0.499004,
+     "kernel_ms": 0.3973
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.5625,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.818,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 0.510001,
+     "kernel_ms": 0.4004
+    }
+   ],
+   "median_ms": 0.499004,
+   "full_clock": true,
+   "excluded_below_full_clock": 0,
+   "kernel_sorted_ms": 0.3973,
+   "unsorted_runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.4499,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 9,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.667,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 10.0524,
+     "kernel_ms": 0.5724
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4641,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 9,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2550,
+      "median": 2550,
+      "max": 2550,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "search_ms": 10.0354,
+     "kernel_ms": 0.5755
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.4469,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 9,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2325,
+      2325
+     ],
+     "search_ms": 10.1253,
+     "kernel_ms": 0.5601
+    }
+   ],
+   "kernel_unsorted_ms": 0.5724
+  }
+ },
+ "trueknn": {
+  "runs": [
+   {
+    "rc": 0,
+    "wall_s": 0.4608,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 9,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2655,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 0.667,
+     "full_clock": true
+    },
+    "attempts": 1,
+    "rejected_clocks": [],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.2161,
+      "f0_cycles": 665635221.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.213,
+      "f0_cycles": 677559821.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.4076,
+      "f0_cycles": 1568215631.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.578,
+      "f0_cycles": 6568809203.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.5161,
+      "f0_cycles": 389535194.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9307999999999996,
+    "f0_cycles_sum": 9869755070.0,
+    "rounds_n": 5
+   },
+   {
+    "rc": 0,
+    "wall_s": 0.4211,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 9,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2655,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "attempts": 2,
+    "rejected_clocks": [
+     2325
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.212,
+      "f0_cycles": 657869407.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.213,
+      "f0_cycles": 678964407.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.4045,
+      "f0_cycles": 1573909889.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.5677,
+      "f0_cycles": 6570886096.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.514,
+      "f0_cycles": 390000630.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9112,
+    "f0_cycles_sum": 9871630429.0,
+    "rounds_n": 5
+   },
+   {
+    "rc": 0,
+    "wall_s": 0.4174,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 9,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2655,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 0.667,
+     "full_clock": true
+    },
+    "attempts": 1,
+    "rejected_clocks": [],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 0.00437633,
+      "gt_span_ms": 0.215,
+      "f0_cycles": 667224645.0,
+      "f0_calls": 8115.0
+     },
+     {
+      "round": 2,
+      "radius": 0.00875266,
+      "gt_span_ms": 0.2161,
+      "f0_cycles": 678360794.0,
+      "f0_calls": 13678.0
+     },
+     {
+      "round": 3,
+      "radius": 0.0175053,
+      "gt_span_ms": 0.4086,
+      "f0_cycles": 1572486205.0,
+      "f0_calls": 40470.0
+     },
+     {
+      "round": 4,
+      "radius": 0.0350106,
+      "gt_span_ms": 1.5688,
+      "f0_cycles": 6565268890.0,
+      "f0_calls": 201671.0
+     },
+     {
+      "round": 5,
+      "radius": 0.0700213,
+      "gt_span_ms": 0.5161,
+      "f0_cycles": 389769266.0,
+      "f0_calls": 155400.0
+     }
+    ],
+    "gt_span_sum_ms": 2.9246,
+    "f0_cycles_sum": 9873109800.0,
+    "rounds_n": 5
+   }
+  ],
+  "median_ms": 2.9246,
+  "full_clock": true,
+  "excluded_below_full_clock": 0
+ },
+ "arkade": {
+  "device": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.3335,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 7,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.714,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2325,
+      2325
+     ],
+     "kernel_ms": 0.7866,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.3389,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 7,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.714,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 0.7865,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.3321,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 7,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.714,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 0.7947,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 0.7866,
+   "full_clock": true,
+   "excluded_below_full_clock": 0
+  },
+  "pinned": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.368,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.75,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 2.7055,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.3688,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 8,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.875,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2310
+     ],
+     "kernel_ms": 2.8407,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.3633,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 7,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2505,
+      "max": 2505,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 2.8244,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 2.8244,
+   "full_clock": true,
+   "excluded_below_full_clock": 0
+  }
+ },
+ "knn": {
+  "builds": {
+   "make_sha12": "90da9cba12ff",
+   "original": {
+    "variant": "fixed",
+    "host_sha12": "685893c96fb2",
+    "ptx_sha12": "04649326477f"
+   },
+   "register_heap": {
+    "variant": "fixedreg",
+    "host_sha12": "eccdf316ea38",
+    "ptx_sha12": "9fb15c3f4597"
+   }
+  },
+  "r0": 0.00437633,
+  "original": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 1.6387,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 33,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.97,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2325,
+      2325
+     ],
+     "launch_sum_ms": 5.495488,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.6348,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 33,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.97,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 5.479744,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.6878,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 34,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.971,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 5.519392,
+     "launches": 5
+    }
+   ],
+   "median_ms": 5.495488,
+   "full_clock": true,
+   "excluded_below_full_clock": 0
+  },
+  "register_heap": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 1.6225,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 33,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.939,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "launch_sum_ms": 1.67072,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.6217,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 33,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.97,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 1.661344,
+     "launches": 5
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.6711,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 34,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.971,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 1.654112,
+     "launches": 5
+    }
+   ],
+   "median_ms": 1.661344,
+   "full_clock": true,
+   "excluded_below_full_clock": 0
+  }
+ }
+}
