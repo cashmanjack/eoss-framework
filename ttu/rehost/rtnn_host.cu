@@ -10,6 +10,7 @@
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -59,7 +60,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -80,6 +81,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--nocpu")) nocpu = true;   // no CPU grid reference (its cells hold too many points on clustered data): the gate is ours equal to OptiX
         else if (!strcmp(argv[a], "--quad")) quad = true;   // build_rtnn.py --quad (with --recpts --compact): point table padded by 3 entries, out record 72 words
         else if (!strcmp(argv[a], "--cap") && a + 1 < argc) cap = (unsigned)atoi(argv[++a]);   // build_rtnn.py --cap N: neighbour ids stored per query (ours and OptiX), with --compact
+        else if (!strcmp(argv[a], "--sample") && a + 1 < argc) nsample = atoi(argv[++a]);   // kernel choice: one OptiX launch of N queries evenly spaced over the launch, candidates per query (needs the counting rtnn_dev.ptx)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
@@ -143,6 +145,28 @@ int main(int argc, char **argv)
     prm.candlog = nullptr; if (have_cl) { CK(cudaMalloc((void **)&prm.candlog, (size_t)TOTAL * 256 * 4)); CK(cudaMemset(prm.candlog, 0, (size_t)TOTAL * 256 * 4)); } CK(cudaMalloc((void **)&prm.nbr, (size_t)TOTAL * S * 4)); CK(cudaMalloc((void **)&prm.ncand, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&prm.inst, 18 * 8));
     CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * S * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaMemset(prm.inst, 0, 18 * 8));
     CUdeviceptr dprm; CK(cudaMalloc((void **)&dprm, sizeof prm)); CK(cudaMemcpy((void *)dprm, &prm, sizeof prm, cudaMemcpyHostToDevice));
+    // ---- kernel choice from a GPU sample (before any full launch, so the first sample launch is the pipeline's first) ----
+    std::vector<float> sample_ms; double sample_wall_ms = 0, sample_p50 = 0, sample_p99 = 0;
+    if (nsample > 0) {
+        float4 *sq; unsigned *scand, *snbr; CK(cudaMalloc((void **)&sq, (size_t)nsample * sizeof(float4))); CK(cudaMalloc((void **)&scand, (size_t)nsample * 4)); CK(cudaMalloc((void **)&snbr, (size_t)nsample * S * 4));
+        RParams sp = prm; sp.q = sq; sp.n = nsample; sp.ncand = scand; sp.nbr = snbr; sp.candlog = nullptr;
+        CUdeviceptr dsp; CK(cudaMalloc((void **)&dsp, sizeof sp)); CK(cudaMemcpy((void *)dsp, &sp, sizeof sp, cudaMemcpyHostToDevice));
+        std::vector<float4> hq(nsample); std::vector<unsigned> hc(nsample);
+        cudaEvent_t s0, s1; CK(cudaEventCreate(&s0)); CK(cudaEventCreate(&s1));
+        for (int k = 0; k < 8; ++k) {   // each pass is one whole choice: gather, upload, clear, launch, read back, percentiles
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < nsample; ++i) hq[i] = Q[((size_t)i * TOTAL) / nsample];
+            CK(cudaMemcpy(sq, hq.data(), (size_t)nsample * sizeof(float4), cudaMemcpyHostToDevice)); CK(cudaMemset(scand, 0, (size_t)nsample * 4));
+            CK(cudaEventRecord(s0)); OX(optixLaunch(pipe, 0, dsp, sizeof sp, &sbt, nsample, 1, 1)); CK(cudaEventRecord(s1));
+            CK(cudaMemcpy(hc.data(), scand, (size_t)nsample * 4, cudaMemcpyDeviceToHost));
+            std::sort(hc.begin(), hc.end());
+            auto at = [&](double f) { const double x = f * (nsample - 1); const int lo = (int)x; return hc[lo] + (x - lo) * ((double)hc[std::min(lo + 1, nsample - 1)] - hc[lo]); };
+            sample_p50 = at(0.5); sample_p99 = at(0.99);
+            const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            CK(cudaEventSynchronize(s1)); float ms; CK(cudaEventElapsedTime(&ms, s0, s1)); sample_ms.push_back(ms);
+            if (k == 7) sample_wall_ms = wall;
+        }
+    }
     OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, TOTAL, 1, 1)); CK(cudaDeviceSynchronize());
     std::vector<unsigned> onbr((size_t)TOTAL * S), oncand(TOTAL); unsigned long long inst[18];
     std::vector<unsigned> ocl(have_cl ? (size_t)TOTAL * 256 : 1); if (have_cl) CK(cudaMemcpy(ocl.data(), prm.candlog, ocl.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(onbr.data(), prm.nbr, onbr.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(oncand.data(), prm.ncand, TOTAL * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
@@ -185,6 +209,13 @@ int main(int argc, char **argv)
     size_t onb_total = 0, ocand_total = 0; for (unsigned i = 0; i < TOTAL; ++i) { onb_total += onbr[(size_t)i * S]; ocand_total += oncand[i]; }
     fprintf(jf, "{\n \"mode\": \"%s\", \"pts\": %d, \"r\": %.9g, \"seed\": %u, \"queries\": %u, \"blocks\": %d, \"warps\": %d, \"gas\": \"0x%llx\", \"gas_size\": %zu, \"rec_off\": %u, \"c3_34\": \"0x%08x\",\n",
             mode.c_str(), npts, r, seed, TOTAL, blocks, warps, (unsigned long long)gas, (size_t)bs.outputSizeInBytes, rec_off, c3_34);
+    if (nsample > 0) {
+        const double sS = sample_p99 / std::max(sample_p50, 1.0);
+        fprintf(jf, " \"sample\": {\"n\": %d, \"p50\": %.4f, \"p99\": %.4f, \"S\": %.4f, \"build\": \"%s\", \"choice_wall_ms\": %.5f, \"launch_ms\": [", nsample, sample_p50, sample_p99, sS, sS >= 3.0 ? "quad" : "sched", sample_wall_ms);
+        for (size_t k = 0; k < sample_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", sample_ms[k]);
+        fprintf(jf, "]},\n");
+        printf("sample %d: S %.3f (p50 %.1f p99 %.1f) -> %s; first launch %.4f ms, later %.4f ms, whole choice %.4f ms\n", nsample, sS, sample_p50, sample_p99, sS >= 3.0 ? "quad" : "sched", sample_ms[0], sample_ms.back(), sample_wall_ms);
+    }
     fprintf(jf, " \"optix_ms\": [");
     for (size_t k = 0; k < optix_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", optix_ms[k]);
     fprintf(jf, "], \"optix_neighbours\": %zu, \"optix_candidates\": %zu", onb_total, ocand_total);

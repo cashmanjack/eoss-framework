@@ -18,6 +18,9 @@ extern "C" __global__ void __raygen__rg()
     const float4 q = params.q[i];
     unsigned dummy = 0;
     optixTrace(params.handle, make_float3(q.x, q.y, q.z), make_float3(0.f, 0.f, 1.f), 0.f, 1e-16f, 0.f, OptixVisibilityMask(255), OPTIX_RAY_FLAG_NONE, 0, 1, 0, dummy);
+#ifdef PAYCOUNT   // the neighbour count lives in payload register 0 during traversal and is written once here
+    params.nbr[(size_t)i * (params.cap + 1)] = dummy;
+#endif
 }
 
 extern "C" __global__ void __miss__ms() {}
@@ -33,8 +36,14 @@ extern "C" __global__ void __intersection__is()
     const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));        // the same operations in the same order as the rehosted kernel's inline test
     if (d2 <= params.r2) {
         const size_t o = (size_t)i * (params.cap + 1);
+#ifdef PAYCOUNT
+        const unsigned c = optixGetPayload_0();
+        if (c < params.cap) params.nbr[o + 1 + c] = prim;
+        optixSetPayload_0(c + 1);
+#else
         const unsigned c = params.nbr[o];
         if (c < params.cap) params.nbr[o + 1 + c] = prim;
         params.nbr[o] = c + 1;
+#endif
     }
 }
