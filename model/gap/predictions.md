@@ -21,3 +21,11 @@ The heaviest warp = the 32 consecutive queries whose largest per query candidate
 - T2: its OptiX / ours ratio is within 25 percent of the full launch ratio on Porto and Gowalla. (60 percent)
 - T3: on uniform, the heaviest warp alone takes under 40 percent of the full launch. (80 percent)
 - T4: the same query list repeated twice: Porto and Gowalla launch times grow under 1.4 times for both programs; uniform grows at least 1.7 times. (55 percent)
+
+## Addendum 2 (2026-12-05, after the tail tests; before any run below)
+Seen: T1 missed on Porto (58 and 65 percent), held on Gowalla (80, 87); T2, T3 held; T4 held except ours on Porto (1.6). A single warp favors us on uniform too (1.75).
+Refined hypothesis: the rehost lowers the latency of one warp's chain by about 2 times on every input; the launch ratio equals that only while the launch is latency bound, and falls toward the throughput ratio (about 1) with more queries.
+- U1: uniform with 8,192 and 32,768 queries (the first points): OptiX / ours at least 1.35 at 8,192 and above the 262,144 value (1.06) at 32,768. (75 percent)
+- U2: the Porto query list repeated 8 times (524,288 queries): ratio under 1.5. (55 percent)
+- U3: the Gowalla list repeated 4 times (262,144 queries): ratio under the 1x value 2.01 by at least 0.2. (60 percent)
+- U4: for the heaviest warp alone, OptiX executes at least 2.5 times our warp instructions, on all three inputs. (70 percent)
