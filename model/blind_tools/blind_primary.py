@@ -123,7 +123,10 @@ def rtnn_check(exe, r, K, flags=(), qfile=None, qpts=None):
 # ---------------------------------------------------------------- parsers
 def t_rtnn(txt, key): m = re.search(r'time ' + key + r': ([0-9.eE+-]+) ms', txt); return float(m.group(1)) if m else None
 def tk_parse(txt):
-    rr = [dict(round=int(m[0]), radius=float(m[1]), gt_span_ms=float(m[2]), f0_cycles=float(m[3]), f0_calls=float(m[4])) for m in re.findall(r'RND (\d+) radius ([0-9.]+) GT span_ms (\S+) CBK warps \d+ total_warp_cycles \S+ f0_cycles (\S+) f0_calls (\S+)', txt)]
+    rr = [dict(round=int(m[0]), radius=float(m[1]), gt_span_ms=float(m[2]), f0_cycles=float(m[3]), f0_calls=float(m[4])) for m in re.findall(r'RND (\d+) radius (\S+) GT span_ms (\S+) CBK warps \d+ total_warp_cycles \S+ f0_cycles (\S+) f0_calls (\S+)', txt)]
+    # RULE.md 2.14: the parsed rounds must be exactly the program's rounds 1 to n, else the run is refused
+    n = len(re.findall(r'Round: \d+ Time: ', txt))
+    if rr and [r['round'] for r in rr] != list(range(1, n + 1)): raise SystemExit('TrueKNN: %d round lines parsed, the program ran %d rounds: refusing' % (len(rr), n))
     return dict(rounds=rr, gt_span_sum_ms=sum(r['gt_span_ms'] for r in rr), f0_cycles_sum=sum(r['f0_cycles'] for r in rr), rounds_n=len(rr))
 def ark_parse(txt):
     m = re.search(r'KERNEL queries \d+ ms (\S+)', txt); c = re.search(r'f0_cycles (\S+) f0_calls (\S+)', txt)
