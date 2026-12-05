@@ -1,0 +1,155 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v210",
+ "step": "predict",
+ "ts": "20261205T120821",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "sm": 142,
+ "clk": 2500000000.0,
+ "repo_head": "c66ea9a",
+ "rule_sha12": "44d713046ae1",
+ "frozen_files_checked": 8,
+ "tool_sha12": "e014e8f3bad6",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "rtnn_builds": {
+  "real K 50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "stub K 50": {
+   "binary_sha12": "9eb178e8aaf8",
+   "device_sources": {
+    "geometry.cu": "c6b90c125a1d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "N": 100000,
+ "calibration_file": "model/blind/dry_run_u100000_v210/calibration_20261205T120706.json",
+ "calibration_commit": "661dde2",
+ "ks": [
+  50
+ ],
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "version": "PRIMARY v1-S (+ secondary uncalibrated v1 for RTNN, + relative rows)",
+ "rtnn": {
+  "50": {
+   "radius": 0.0640415525,
+   "d_S": -1.01102,
+   "primary_ms": 0.143221,
+   "thr_ms": 0.143221,
+   "chain_ms": 0.0328457,
+   "mean_q": 102.453,
+   "secondary_uncalibrated_ms": 0.172399,
+   "R3_unsorted_over_sorted": 1.29466,
+   "R3_features": {
+    "sorted": {
+     "q": 210.761,
+     "miss_cycles": 42.0294,
+     "cycles_per_query": 1337.59,
+     "S1": 267.082,
+     "measured_rays": 40928,
+     "one_window": true,
+     "nodes": 46.4552,
+     "leaf_slots": 153.442,
+     "exact_candidates": 191.909,
+     "reuse_total": 1466262,
+     "reuse_cold": 131225
+    },
+    "unsorted": {
+     "q": 210.761,
+     "miss_cycles": 317.64,
+     "cycles_per_query": 1731.72,
+     "S1": 331.904,
+     "measured_rays": 40928,
+     "one_window": true,
+     "nodes": 46.4552,
+     "leaf_slots": 153.442,
+     "exact_candidates": 191.909,
+     "reuse_total": 1822129,
+     "reuse_cold": 108017
+    }
+   }
+  }
+ },
+ "trueknn": {
+  "primary_ms": 1.45695,
+  "rounds": [
+   {
+    "radius": 0.00437633,
+    "active": 100000,
+    "hits": 106756.0,
+    "callback_ms": 0.0193983,
+    "chain_ms": 0.00928
+   },
+   {
+    "radius": 0.00875266,
+    "active": 100000,
+    "hits": 153204.0,
+    "callback_ms": 0.0278382,
+    "chain_ms": 0.01624
+   },
+   {
+    "radius": 0.0175053,
+    "active": 100000,
+    "hits": 517364.0,
+    "callback_ms": 0.0940085,
+    "chain_ms": 0.03712
+   },
+   {
+    "radius": 0.0350106,
+    "active": 100000,
+    "hits": 3359420.0,
+    "callback_ms": 0.610429,
+    "chain_ms": 0.14616
+   },
+   {
+    "radius": 0.0700213,
+    "active": 1763,
+    "hits": 223514.0,
+    "callback_ms": 0.040614,
+    "chain_ms": 0.70528
+   }
+  ],
+  "cpc": 556.01,
+  "k": 16
+ },
+ "arkade": {
+  "primary_ms": 0.303667,
+  "A_ms": 0.303667,
+  "B_ms": 0.135551,
+  "radius": 0.0170893,
+  "mean_candidates": 127.594,
+  "R1_pinned_over_device": 5.34687,
+  "result_MB": 4.0
+ },
+ "relative": {
+  "R2_kNN_register_heap_speedup": 3.57,
+  "R1_pinned_over_device": 5.34687,
+  "R3_rtnn_unsorted_over_sorted": {
+   "50": 1.29466
+  }
+ }
+}
