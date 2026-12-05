@@ -408,7 +408,9 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     CO = {}
     if hoist or coal:
         assert slim and loop and outer and remap, '--hoist/--coal: need the persistent loop kernel (--slim --remap --loop --outer)'
-        assert not lean and not smfilter, '--hoist/--coal: not with --lean or --smfilter'
+        assert not lean, '--hoist/--coal: not with --lean'
+        # --coal --smfilter only with the high register layout (CO = R72..R79); in the 72 register layout CO uses R48..R51, which are the filter's SM registers R50..R52
+        assert not smfilter or (coal and not hoist and regs and regs >= 96), '--smfilter with --hoist/--coal: only --coal without --hoist at --regs 96'
     if hoist and coal and not (regs and regs > 72):
         raise AssertionError('--hoist --coal needs --regs 96 (20 extra registers)')
     if hoist or coal:
