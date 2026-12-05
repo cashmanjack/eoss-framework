@@ -409,7 +409,9 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     SUM_OR, SUM_AND = (72, 73, 74), (75, 92, 93)      # --sumonly (R75 ends as the OR ^ AND word, the 4th word of the record)
     if hoist or coal:
         assert slim and loop and outer and remap, '--hoist/--coal: need the persistent loop kernel (--slim --remap --loop --outer)'
-        assert not lean and (not smfilter or (regs and regs > 72)), "--hoist/--coal: not with --lean; with --smfilter only at --regs > 72 (the low copy registers are the filter registers)"
+        assert not lean, '--hoist/--coal: not with --lean'
+        # --smfilter only with --coal in the high register layout (CO = R72 up, copies R80..R91); in the 72 register layout CO uses R48..R51, which are the filter's SM registers R50..R52
+        assert not smfilter or (coal and regs and regs >= 96), '--smfilter with --hoist/--coal: only with --coal at --regs 96'
     if hoist and coal and not (regs and regs > 72):
         raise AssertionError('--hoist --coal needs --regs 96 (20 extra registers)')
     if hoist or coal:
