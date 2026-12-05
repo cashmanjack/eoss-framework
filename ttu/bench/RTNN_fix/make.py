@@ -62,13 +62,14 @@ def fast(d):
     sub(d + '/src/optixNSearch/optix.cpp', 'OPTIX_BUILD_FLAG_ALLOW_COMPACTION,  // buildFlags', 'OPTIX_BUILD_FLAG_ALLOW_COMPACTION | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE,  // buildFlags')
 
 
-for name, mods in (('base', []), ('once', [once]), ('fast', [fast])):
-    d = '%s/%s' % (TOP, name); shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
-    shutil.copytree(H + '/rtnn/include', d + '/include'); shutil.copytree(H + '/rtnn/src', d + '/src', ignore=shutil.ignore_patterns('build'))
-    for f in [common] + mods: f(d)
-    b = d + '/build'; os.makedirs(b)
-    env = dict(os.environ, PATH=H + '/opt/cuda-12.8/bin:' + os.environ['PATH'])
-    for c in (['cmake', d + '/src', '-DCMAKE_BUILD_TYPE=Release', '-DKNN=50', '-DCUDA_TOOLKIT_ROOT_DIR=' + H + '/opt/cuda-12.8', '-DCMAKE_CXX_COMPILER=' + H + '/thirdparty/div1/cxx.sh', '-DOptiX_INSTALL_DIR=' + d], ['make', '-j16']):
-        p = subprocess.run(c, cwd=b, env=env, capture_output=True, text=True)
-        if p.returncode: sys.exit(name + ' build failed\n' + p.stdout[-3000:] + p.stderr[-3000:])
-    print(name, 'built', os.path.exists(b + '/bin/optixNSearch'), flush=True)
+if __name__ == '__main__':
+    for name, mods in (('base', []), ('once', [once]), ('fast', [fast])):
+        d = '%s/%s' % (TOP, name); shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+        shutil.copytree(H + '/rtnn/include', d + '/include'); shutil.copytree(H + '/rtnn/src', d + '/src', ignore=shutil.ignore_patterns('build'))
+        for f in [common] + mods: f(d)
+        b = d + '/build'; os.makedirs(b)
+        env = dict(os.environ, PATH=H + '/opt/cuda-12.8/bin:' + os.environ['PATH'])
+        for c in (['cmake', d + '/src', '-DCMAKE_BUILD_TYPE=Release', '-DKNN=50', '-DCUDA_TOOLKIT_ROOT_DIR=' + H + '/opt/cuda-12.8', '-DCMAKE_CXX_COMPILER=' + H + '/thirdparty/div1/cxx.sh', '-DOptiX_INSTALL_DIR=' + d], ['make', '-j16']):
+            p = subprocess.run(c, cwd=b, env=env, capture_output=True, text=True)
+            if p.returncode: sys.exit(name + ' build failed\n' + p.stdout[-3000:] + p.stderr[-3000:])
+        print(name, 'built', os.path.exists(b + '/bin/optixNSearch'), flush=True)
