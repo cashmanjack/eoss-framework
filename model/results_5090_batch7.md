@@ -43,3 +43,6 @@ r 0.025: C_mean 13.03 S_mean 7.35 q_mean 15.34 q_max 35 | event real 0.1309 stub
    calibrated (cb event): predicted 0.0783 ms | kernel (ncu) 0.0979 ratio 1.25 in | event 0.1309 ratio 1.67 | search compute 0.1933 ratio 2.47
    calibrated (cb ncu): predicted 0.0792 ms | kernel (ncu) 0.0979 ratio 1.23 in | event 0.1309 ratio 1.65 | search compute 0.1933 ratio 2.44
 ```
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

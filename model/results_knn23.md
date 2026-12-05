@@ -87,3 +87,6 @@ BITTU porto   round 11 queries   128 | sessions/query 39.50 (kernel 39.50) | lan
 G1 HELD. G2 bit equality at least 99 %: MISSED.
 T1 2 to 8 times over the program: MISSED on uniform (10.7), HELD Porto (3.0). T2 over the register heap program 0.7 to 2 uniform: MISSED (2.67); 1 to 3 Porto: HELD (2.07). T3 register heap over program 1.5 to 4: HELD uniform (4.00), MISSED Porto (1.46).
 B1 traversal 30 to 60 %: MISSED both (75, 23); distance 10 to 30: HELD uniform, MISSED Porto (31); insert 25 to 55: MISSED uniform (10), HELD Porto (46). B2 counts equal: HELD; 10 to 24 lanes per session: HELD uniform, MISSED Porto.
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

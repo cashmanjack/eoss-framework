@@ -207,3 +207,22 @@ Tool hashes at this revision (replace earlier ones for these files):
 1882e1646669  model/blind_tools/blind_score.py
 48373ab9bafc  model/blind_tools/blind_predict_v3.py
 ```
+
+
+## Revision, 2026-12-05 (revision 2.9, triton, before any blind dataset exists): row R2 uses the speedup of the exact kNN programs
+
+Asked for by Jack, 2026-12-05. The text above is kept as written.
+
+**Reason (F563 to F565).** R2's predictor 4.02 (F138) was measured on a growing radius kNN program that is not exact: it stops a query once it has been offered K points. No blind data has been seen: there is no
+calibration, prediction or measured file for any new dataset (only dry runs and the `f245_*` sets measured before).
+
+1. **R2 predicted speedup = 3.57** (replaces 4.02). Source: F565 (`model/results_knn_exact.md`, section 4), search launches of the exact program over the exact register heap program, 13.74 / 3.85 ms, medians of 10 warm
+   searches, uniform 262,144 points, queries = points, K 16, start radius 0.0125, triton RTX 6000 Ada, GPU 1.
+2. The uniform value is taken because F138 was also measured on uniform points. The same table gives **1.28** on Porto (1,000,000 points, 65,536 queries: 12.95 / 10.12 ms). It is recorded here so that the
+   choice is visible: the speedup depends on the input by a factor of almost 3, and a dataset independent constant can be expected to miss on clustered data. The row is not changed to depend on the dataset.
+3. **The measured quantity of R2 is taken on the exact programs:** both builds stop a query only when K points were offered and the Kth distance is within the radius (`ttu/bench/Knn_3/make.py`, variants `fixed` and
+   `fixedreg`). Everything else in R2 is unchanged (ncu sum of the GPU time of all `optixLaunch` kernels, original over register heap, medians of 3, K 16, start radius r0, queries = points).
+4. Known differences between where 3.57 comes from and how R2 is measured, not corrected for: F565 timed the launches by wall clock with the stream synchronized, not by ncu; it ran on an RTX 6000 Ada, not on the
+   4090; F138 was a 4070 Ti.
+5. The tools do not follow this revision yet: `blind_primary.py` still writes 4.02 and measures builds of the inexact program. They must be updated, with their new hashes listed here, before the first calibration;
+   a prediction file that holds 4.02 does not count for row R2.

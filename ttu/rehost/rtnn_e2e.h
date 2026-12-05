@@ -1,0 +1,157 @@
+// --e2e: the whole growing radius kNN search with the rehosted kernel in one process, as a program would run it (included by rtnn_host.cu).
+// Per round: boxes on the GPU, a GAS build, one 1 ray OptiX launch to read the instance node address, the point table in the tree's record order (a GPU kernel),
+// the register image, one ttu_one launch (the same kernel and traversal group as every other run), a GPU kernel that applies the stop rule and keeps finished lists
+// on the GPU, a download of one status word per active query, next round with 2r. The final lists (32 words per query) are downloaded once, after the last round.
+// (F565 built the table on the CPU and downloaded every 68 word out record each round.)
+// Stop rule: 16 offered AND the 16th distance within the radius. Phases are wall clock with the device synchronized at each boundary.
+// Every GAS stays allocated until the process exits (no later tree reuses an earlier tree's addresses). Pipeline and fixed buffers are made once, outside the timed region.
+#pragma once
+
+__global__ void e2e_aabbs(const float4 *geom, float *aabbs, float radius, int count)
+{
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < count) { const float4 p = geom[idx];
+        aabbs[idx * 6 + 0] = p.x - radius; aabbs[idx * 6 + 1] = p.y - radius; aabbs[idx * 6 + 2] = p.z - radius;
+        aabbs[idx * 6 + 3] = p.x + radius; aabbs[idx * 6 + 4] = p.y + radius; aabbs[idx * 6 + 5] = p.z + radius; }
+}
+
+// point table in the tree's record order: T[j] = (xyz of primitive recs[2j], its index). A primitive index out of range sets *bad (the kernel is then not launched).
+__global__ void e2e_table(const unsigned *recs, const float4 *pts, float4 *table, unsigned *bad, int count)
+{
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= count) return;
+    const unsigned pr = recs[2 * (size_t)j];
+    if (pr >= (unsigned)count) { *bad = j + 1u; return; }
+    const float4 p = pts[pr]; table[j] = make_float4(p.x, p.y, p.z, __uint_as_float(pr));
+}
+
+// after a search launch: status word per active query (bit 0 done by the stop rule, bit 1 unfinished); the 32 list words of a finished query go to res[its query index]
+__global__ void e2e_pack(const unsigned *out, const int *active, unsigned *status, unsigned *res, int na, int ow, unsigned k, float rr, int keep_all)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= na) return;
+    const unsigned *o = out + (size_t)i * ow;
+    const bool done = o[0] >= k && __uint_as_float(o[19 + k - 1]) <= rr;
+    status[i] = (done ? 1u : 0u) | (o[2] == 0 ? 2u : 0u);
+    if (done || keep_all) { unsigned *d = res + (size_t)active[i] * 32; for (int w = 0; w < 32; ++w) d[w] = o[3 + w]; }
+}
+
+enum { PH_BUILD, PH_CAPTURE, PH_TABLE, PH_PREP, PH_LAUNCH, PH_DOWN, PH_HOST, PH_N };
+static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_table", "prep_upload", "search_launch", "download", "host"};
+
+static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShaderBindingTable &sbt, const std::vector<float4> &P, std::vector<float4> Q, float r0,
+                   const unsigned *words, bool dir_x, int reps, bool dry, bool first, const char *lists, const char *json)
+{
+    const int K = 16, LANES = 128, OW = 68, npts = (int)P.size();
+    if (first) { Q.resize(std::min<size_t>(Q.size(), LANES)); reps = 1; }
+    const int nq = (int)Q.size(); const size_t maxT = (size_t)((nq + LANES - 1) / LANES) * LANES;
+    // ---- fixed buffers ----
+    float4 *dP = dalloc_lo32<float4>(npts), *dT = dalloc_lo32<float4>(npts), *dQ1; float *daabb;
+    unsigned *dout = dalloc_lo32<unsigned>(maxT * N), *din;
+    CK(cudaMalloc((void **)&din, maxT * N * 4)); CK(cudaMalloc((void **)&daabb, (size_t)npts * 24)); CK(cudaMalloc((void **)&dQ1, sizeof(float4)));
+    CK(cudaMemcpy(dP, P.data(), (size_t)npts * sizeof(float4), cudaMemcpyHostToDevice));
+    RParams cp{}; cp.q = dQ1; cp.pts = dP; cp.r2 = FLT_MAX; cp.n = 1; cp.cap = 64;
+    CK(cudaMalloc((void **)&cp.nbr, 65 * 4)); CK(cudaMalloc((void **)&cp.ncand, 4)); CK(cudaMalloc((void **)&cp.inst, 18 * 8));
+    CUdeviceptr dcp; CK(cudaMalloc((void **)&dcp, sizeof cp));
+    int *dact; unsigned *dstat, *dres, *dbad;
+    CK(cudaMalloc((void **)&dact, (size_t)nq * 4)); CK(cudaMalloc((void **)&dstat, (size_t)nq * 4)); CK(cudaMalloc((void **)&dres, (size_t)nq * 128)); CK(cudaMalloc((void **)&dbad, 4));
+    std::vector<unsigned> cin((size_t)N + maxT * 12), stat(nq), res((size_t)nq * 32);
+    std::vector<float4> q1(1, make_float4(10.f, 10.f, 10.f, 0.f)); std::vector<int> active, next;   // the address ray starts outside the data: it is offered nothing
+    const unsigned start_flags = 0x2484000u;
+    FILE *jf = fopen(json, "w"); fprintf(jf, "{\n \"e2e_reps\": %d, \"dry\": %d, \"first\": %d, \"pts\": %d, \"queries\": %d, \"r0\": %.9g,\n \"reps\": [", reps, (int)dry, (int)first, npts, nq, r0);
+    size_t unfinished = 0;
+    for (int rep = 0; rep < reps; ++rep) {
+        double ph[PH_N] = {0}; std::string rounds_js;
+        CK(cudaDeviceSynchronize());
+        const auto tstart = std::chrono::steady_clock::now(); auto tp = tstart;
+        auto lap = [&](int k) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; };
+        active.resize(nq); for (int i = 0; i < nq; ++i) active[i] = i;
+        CK(cudaMemset(dres, 0xff, (size_t)nq * 128));   // no list survives from the search before
+        float r = r0; int rd = 0;
+        while (!active.empty() && rd < ((dry || first) ? (dry ? 2 : 1) : 15)) {
+            ++rd; const int na = (int)active.size(); const unsigned blocks = (na + LANES - 1) / LANES, TOTAL = blocks * LANES;
+            lap(PH_HOST);
+            // ---- tree ----
+            e2e_aabbs<<<(npts + 255) / 256, 256>>>(dP, daabb, r, npts); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            CUdeviceptr dbb = (CUdeviceptr)daabb; unsigned gflags = OPTIX_GEOMETRY_FLAG_NONE; OptixBuildInput bi{}; bi.type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES;
+            bi.customPrimitiveArray.aabbBuffers = &dbb; bi.customPrimitiveArray.numPrimitives = npts; bi.customPrimitiveArray.strideInBytes = 24; bi.customPrimitiveArray.flags = &gflags; bi.customPrimitiveArray.numSbtRecords = 1;
+            OptixAccelBuildOptions ao{}; ao.buildFlags = OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
+            OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi, 1, &bs));
+            CUdeviceptr tmp, gas; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes));
+            { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }
+              for (auto h_ : held) cudaFree((void *)h_); }
+            OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+            if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes >= 0x100000000ull) { fprintf(stderr, "the GAS straddles a 4 GB boundary\n"); return 2; }
+            lap(PH_BUILD);
+            // ---- one OptiX ray: the instance node ----
+            cp.handle = h; CK(cudaMemset(cp.inst, 0, 18 * 8)); CK(cudaMemset(cp.nbr, 0, 4)); CK(cudaMemset(cp.ncand, 0, 4));
+            CK(cudaMemcpy(dQ1, q1.data(), sizeof(float4), cudaMemcpyHostToDevice)); CK(cudaMemcpy((void *)dcp, &cp, sizeof cp, cudaMemcpyHostToDevice));
+            OX(optixLaunch(pipe, 0, dcp, sizeof cp, &sbt, 1, 1, 1)); CK(cudaDeviceSynchronize());
+            unsigned long long inst[18], off = 0; unsigned rec_off = 0;
+            CK(cudaMemcpy(inst, cp.inst, sizeof inst, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&off, (void *)(gas + 0x20), 8, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(&rec_off, (void *)(gas + 0xa0), 4, cudaMemcpyDeviceToHost));
+            const unsigned long long A = inst[0], root = (unsigned long long)gas + off;
+            const unsigned ident[16] = {0, 1, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0};
+            bool ok = (unsigned)inst[17] == 0x00011000u && (h & ~0x3fULL) == (unsigned long long)gas && (h & 0x3f) == 0xc && (gas & 0x7f) == 0 && (A & 0x3f) == 0 && (root & 0x7f) == 0 && A != 0;
+            for (int k = 0; k < 16; ++k) ok &= (unsigned)inst[1 + k] == ident[k];
+            if (!ok) { fprintf(stderr, "e2e: address checks failed in round %d, ttu_one not launched\n", rd); return 3; }
+            lap(PH_CAPTURE);
+            // ---- point table in record order ----
+            const unsigned long long recbase = (unsigned long long)gas + rec_off;
+            if ((recbase & 0xffffffffull) + (size_t)npts * 8 >= 0x100000000ull || ((unsigned long long)dT & 15)) { fprintf(stderr, "record or point table unsuitable\n"); return 2; }
+            CK(cudaMemset(dbad, 0, 4));
+            e2e_table<<<(npts + 255) / 256, 256>>>((const unsigned *)recbase, dP, dT, dbad, npts); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            unsigned bad = 0; CK(cudaMemcpy(&bad, dbad, 4, cudaMemcpyDeviceToHost));
+            if (bad) { fprintf(stderr, "record %u names a primitive out of range\n", bad - 1); return 2; }
+            if (dry || first) {   // untimed runs only: the GPU table against one built on the CPU from the same records, byte for byte
+                std::vector<unsigned> recs((size_t)npts * 2); std::vector<float4> Tc(npts), Tg(npts);
+                CK(cudaMemcpy(recs.data(), (void *)recbase, (size_t)npts * 8, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(Tg.data(), dT, (size_t)npts * 16, cudaMemcpyDeviceToHost));
+                for (int j = 0; j < npts; ++j) { const unsigned pr = recs[2 * (size_t)j]; if (pr >= (unsigned)npts) { fprintf(stderr, "record %d names primitive %u\n", j, pr); return 2; } Tc[j] = make_float4(P[pr].x, P[pr].y, P[pr].z, bitsf(pr)); }
+                if (memcmp(Tc.data(), Tg.data(), (size_t)npts * 16)) { fprintf(stderr, "GPU point table differs from the CPU table in round %d\n", rd); return 2; }
+                printf("e2e table check round %d: %d entries equal\n", rd, npts);
+            }
+            lap(PH_TABLE);
+            // ---- register image (shared record of lane 0, then 10 words per lane; the layout of --compact) ----
+            static const int PL[10] = {12, 82, 83, 3, 33, 44, 45, 59, 60, 61};
+            unsigned R[N] = {0}; lane_image(R, Q[active[0]], A, root, start_flags, words, dir_x);
+            R[90] = 0; R[6] = (unsigned)(unsigned long long)dT - 2u * (unsigned)recbase; R[7] = (unsigned)((unsigned long long)dT >> 32); R[8] = fbits(FLT_MAX);
+            memcpy(cin.data(), R, N * 4);
+            for (unsigned i = 0; i < TOTAL; ++i) {
+                const float4 q = Q[active[i % na]]; unsigned *L = &cin[(size_t)N + (size_t)i * 12];
+                for (int s = 0; s < 10; ++s) L[s] = R[PL[s]];
+                L[0] = fbits(q.z); L[1] = fbits(q.x); L[2] = fbits(q.y); L[10] = 0; L[11] = 0;
+            }
+            CK(cudaMemcpy(din, cin.data(), ((size_t)N + (size_t)TOTAL * 12) * 4, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(dact, active.data(), (size_t)na * 4, cudaMemcpyHostToDevice));
+            CK(cudaMemset(dout, 0x77, (size_t)TOTAL * OW * 4)); CK(cudaDeviceSynchronize());
+            if (((unsigned long long)dout & 0xffffffffull) + (size_t)TOTAL * N * 4 >= 0x100000000ull) { fprintf(stderr, "out buffer straddles a 4 GB boundary\n"); return 2; }
+            lap(PH_PREP);
+            if (!dry) { ttu_one<<<blocks, LANES>>>(din, dout); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
+            lap(PH_LAUNCH);
+            const float rr = r * r;
+            e2e_pack<<<(na + 255) / 256, 256>>>(dout, dact, dstat, dres, na, OW, (unsigned)K, rr, (int)(rd == 15 || first)); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            CK(cudaMemcpy(stat.data(), dstat, (size_t)na * 4, cudaMemcpyDeviceToHost));
+            lap(PH_DOWN);
+            // ---- next round's queries ----
+            next.clear();
+            for (int i = 0; i < na; ++i) {
+                if (!dry && (stat[i] & 2u)) ++unfinished;
+                if (dry || !(stat[i] & 1u)) next.push_back(active[i]);
+            }
+            char js[96]; snprintf(js, sizeof js, "%s[%d, %.9g, %d, %zu]", rd > 1 ? ", " : "", rd, r, na, next.size()); rounds_js += js;
+            if (unfinished) { fprintf(stderr, "e2e: %zu unfinished queries in round %d\n", unfinished, rd); return 4; }
+            active.swap(next); r = r * 2.0f;
+            lap(PH_HOST);
+        }
+        lap(PH_HOST);
+        if (!dry) CK(cudaMemcpy(res.data(), dres, (size_t)nq * 128, cudaMemcpyDeviceToHost));
+        lap(PH_DOWN);
+        const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tstart).count();
+        fprintf(jf, "%s\n  {\"total\": %.6f, \"left_active\": %zu", rep ? "," : "", total, (dry || first) ? (size_t)0 : active.size());
+        for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
+        fprintf(jf, ", \"rounds\": [%s]}", rounds_js.c_str());
+        printf("e2e rep %d: %d rounds, total %.3f ms, build %.3f, launch %.4f, table %.3f\n", rep, rd, total, ph[PH_BUILD], ph[PH_LAUNCH], ph[PH_TABLE]); fflush(stdout);
+    }
+    if (lists && !dry) { FILE *lf = fopen(lists, "wbx"); if (!lf) { fprintf(stderr, "cannot create %s\n", lists); return 2; } fwrite(res.data(), 4, res.size(), lf); fclose(lf); }
+    fprintf(jf, "\n ],\n \"ttu_status\": \"%s\", \"unfinished\": %zu\n}\n", cudaGetErrorString(cudaGetLastError()), unfinished); fclose(jf);
+    return 0;
+}

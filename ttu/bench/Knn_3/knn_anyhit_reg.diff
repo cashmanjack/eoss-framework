@@ -1,0 +1,34 @@
+104,117c104,114
+<         heap[params.two_K - 2] = prim_id;
+<         heap[params.two_K - 1] = __float_as_uint(dist_sq);
+<         
+<         for (int i = params.two_K - 4; i >= 0; i -= 2) {
+<             float d_curr = __uint_as_float(heap[i + 1]);
+<             float d_next = __uint_as_float(heap[i + 3]);
+<             if (d_curr > d_next) {
+<                 heap[i + 1] = __float_as_uint(d_next);
+<                 heap[i + 3] = __float_as_uint(d_curr);
+<                 unsigned int tmp_id = heap[i];
+<                 heap[i] = heap[i + 2];
+<                 heap[i + 2] = tmp_id;
+<             } else {
+<                 break;
+---
+>         // queue 15: whole heap (16 pairs = 128 B per query) loaded with 8 independent 16 byte loads, insertion in registers (constant indices, unrolled), stored back with 8 stores
+>         uint4* h4 = (uint4*)heap; unsigned int h[32];
+>         #pragma unroll
+>         for (int k = 0; k < 8; ++k) { uint4 v = h4[k]; h[4*k] = v.x; h[4*k+1] = v.y; h[4*k+2] = v.z; h[4*k+3] = v.w; }
+>         h[30] = prim_id; h[31] = __float_as_uint(dist_sq);
+>         bool go = true;
+>         #pragma unroll
+>         for (int i = 28; i >= 0; i -= 2) {
+>             if (go) {
+>                 float d_curr = __uint_as_float(h[i + 1]); float d_next = __uint_as_float(h[i + 3]);
+>                 if (d_curr > d_next) { unsigned a0 = h[i], a1 = h[i+1]; h[i] = h[i+2]; h[i+1] = h[i+3]; h[i+2] = a0; h[i+3] = a1; } else go = false;
+120,121c117,119
+<         
+<         optixSetPayload_2(heap[params.two_K - 1]);
+---
+>         #pragma unroll
+>         for (int k = 0; k < 8; ++k) h4[k] = make_uint4(h[4*k], h[4*k+1], h[4*k+2], h[4*k+3]);
+>         optixSetPayload_2(h[31]);

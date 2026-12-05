@@ -53,3 +53,6 @@ Arkade rms log error: T_floor 2.42, T_fh 2.39, T_fhp 2.41, T_fhl 2.14, T_fhmax 2
 measured launch 20.8 ms; intersection program calls 105089 (full program 105089); callback cycles per call 17601; callback share of warp time 0%
 hand off term (H 875, W 15.3 from the full program ncu run): 0.040 ms; the program itself has no instructions to count (floor ~0): predicted 0.040 ms against 20.8 measured, log error -6.25
 time per call implied by the measured launch: 453678 SM cycles of round trip per warp call at W 15.3 (against H 875): factor 518
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

@@ -18,3 +18,6 @@ Two parameter fit over rounds 1 to 4 (least squares, T4090 = a + b x T_io x 60/1
 - reg: a = 0.021 ms, b = 1.13 (efficiency 89 percent of SM count scaling), rms log residual 0.038
 
 rms log error of the corrected basis (x60/128, no fit): 0.27 (the 142/128 basis: 0.61). Not tested: the clocks on the 4070 Ti runs (not sampled in q15), so a clock difference stays open; DRAM bandwidth (504 vs 1,008 GB/s) and L2 (48 vs 72 MB) do not explain slower than scaled.
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

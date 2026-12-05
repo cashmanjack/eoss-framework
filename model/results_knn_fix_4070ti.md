@@ -20,3 +20,6 @@
 | 4 | 3.75x | 2.52x | 2.58x | 2.39x | 4.24x |
 | rounds 1 to 4 total | 4.02x | 2.38x | 2.54x | 2.44x | 4.31x |
 | rms log error of the speedup | | 0.74 | 0.63 | 0.60 | 0.18 |
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

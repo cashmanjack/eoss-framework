@@ -174,3 +174,6 @@ rtnn rms log error of the loaded latency: 0.16
 knn rms log error of the loaded latency: 0.92
 bh rms log error of the loaded latency: 0.05
 ark rms log error of the loaded latency: 1.97
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

@@ -27,3 +27,6 @@ Speedup of the register heap over the original (launch time ratio), rounds 1 to 
 | 2 | 4.34 | 3.24 | 3.21 |
 | 3 | 5.06 | 3.40 | 3.35 |
 | 4 | 3.75 | 2.60 | 2.39 |
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

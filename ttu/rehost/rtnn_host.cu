@@ -40,7 +40,7 @@ extern "C" __global__ void ttu_one(const unsigned *in, unsigned *out)
     for (int k = 0; k < N; ++k) q[k] = r[k];
     if (t == 0xffffffffu) {   // never true: only adds instruction slots for the builder
 #pragma unroll
-        for (int k = 0; k < 160; ++k) asm volatile("nanosleep.u32 0;");
+        for (int k = 0; k < 520; ++k) asm volatile("nanosleep.u32 0;");
     }
 }
 
@@ -51,6 +51,17 @@ __global__ void clk_probe(unsigned long long *o) { unsigned long long t0, t1; as
 static unsigned fbits(float x) { unsigned u; memcpy(&u, &x, 4); return u; }
 static float bitsf(unsigned u) { float f; memcpy(&f, &u, 4); return f; }
 static double now_ms() { return 0; }
+// The words of one lane's input record that do not depend on the mode (query, direction, instance node, root, store words).
+static void lane_image(unsigned *R, const float4 q, unsigned long long A, unsigned long long st0, unsigned start_flags, const unsigned *words, bool dir_x)
+{
+    R[12] = fbits(q.z); R[13] = 0; R[82] = fbits(q.x); R[83] = fbits(q.y);   // 0x40: origin xy in R82:R83, z and tmin in R12:R13
+    R[16] = fbits(1.f); R[17] = fbits(1e-16f); R[14] = 0; R[15] = 0;           // 0x50: direction (0, 0, 1), tmax
+    if (dir_x) { R[14] = fbits(1.f); R[16] = 0; }   // direction words x, y, z are R14, R15, R16
+    R[52] = R[12]; R[53] = R[13]; R[56] = R[82]; R[57] = R[83]; R[30] = R[16]; R[31] = R[17]; R[46] = R[14]; R[47] = R[15];
+    R[54] = 0; R[55] = 0; R[34] = (unsigned)(A >> 6); R[35] = ((((unsigned)(A >> 32) >> 6) | 0x402800u) & 0x1ffffffu) | 0x2000000u;
+    R[70] = (unsigned)(st0 >> 7); R[71] = ((unsigned)(st0 >> 32) >> 7) | start_flags;
+    R[68] = words[0]; R[69] = words[1]; R[62] = words[2]; R[63] = words[3]; R[60] = words[4]; R[61] = words[5]; R[58] = words[6]; R[59] = words[7];
+}
 
 template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does not straddle a 4 GB boundary (the kernel does 32 bit pointer arithmetic on it)
 {
@@ -61,10 +72,13 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
     fprintf(stderr, "no allocation inside one 4 GB window\n"); exit(2);
 }
 
+#include "rtnn_e2e.h"
+
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -97,6 +111,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
+        else if (!strcmp(argv[a], "--e2e") && a + 1 < argc) e2e_reps = atoi(argv[++a]);   // whole growing radius kNN search, REPS times in this process (rtnn_e2e.h)
+        else if (!strcmp(argv[a], "--e2e-q") && a + 1 < argc) e2e_q = argv[++a];
+        else if (!strcmp(argv[a], "--e2e-lists") && a + 1 < argc) e2e_lists = argv[++a];
+        else if (!strcmp(argv[a], "--e2e-dry")) e2e_dry = true;   // every host step and tree build, no ttu_one launch
+        else if (!strcmp(argv[a], "--e2e-first")) e2e_first = true;   // smallest first: round 1 of the first 128 queries only
         else if (!strcmp(argv[a], "--trace")) trace = true;   // for a build_rtnn.py --trace kernel: per session answer words in a per lane trace area (64 sessions of 128 bytes) behind the out records
         else { fprintf(stderr, "unknown option %s\n", argv[a]); return 2; }
     }
@@ -174,6 +193,11 @@ int main(int argc, char **argv)
     CUdeviceptr drec; CK(cudaMalloc((void **)&drec, sizeof rec)); CK(cudaMemcpy((void *)drec, rec, sizeof rec, cudaMemcpyHostToDevice));
     OptixShaderBindingTable sbt{}; sbt.raygenRecord = drec; sbt.missRecordBase = drec + sizeof(Rec); sbt.missRecordStrideInBytes = sizeof(Rec); sbt.missRecordCount = 1;
     sbt.hitgroupRecordBase = drec + 2 * sizeof(Rec); sbt.hitgroupRecordStrideInBytes = sizeof(Rec); sbt.hitgroupRecordCount = 1;
+    if (e2e_reps > 0) {
+        if (!knn_kind || !compact || !recpts || cap != 64 || !e2e_q || !load_pts || warps != 4) { fprintf(stderr, "--e2e: with --knn full --recpts --compact --cap 64 --warps 4 --load-pts --e2e-q\n"); return 2; }
+        std::vector<float4> EQ; load3(e2e_q, EQ);
+        return run_e2e(ctx, pipe, sbt, P, EQ, r, words, dir_x, e2e_reps, e2e_dry, e2e_first, e2e_lists, argv[3]);
+    }
     RParams prm{}; prm.q = dQ; prm.pts = dP; prm.r2 = r2; prm.n = TOTAL; prm.handle = h; prm.cap = cap;
     prm.candlog = nullptr; if (have_cl) { CK(cudaMalloc((void **)&prm.candlog, (size_t)TOTAL * 256 * 4)); CK(cudaMemset(prm.candlog, 0, (size_t)TOTAL * 256 * 4)); } CK(cudaMalloc((void **)&prm.nbr, (size_t)TOTAL * S * 4)); CK(cudaMalloc((void **)&prm.ncand, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&prm.inst, 18 * 8));
     CK(cudaMemset(prm.nbr, 0, (size_t)TOTAL * S * 4)); CK(cudaMemset(prm.ncand, 0, (size_t)TOTAL * 4)); CK(cudaMemset(prm.inst, 0, 18 * 8));
@@ -277,14 +301,8 @@ int main(int argc, char **argv)
             for (unsigned j = 0; j < cnt2[i]; ++j) { const unsigned p = (unsigned)(r2g() % npts); fake_run2[i].push_back(p); rv[(size_t)i * 256 + 128 + 2 * j] = p; } }
         CK(cudaMemcpy(dr, rv.data(), rv.size() * 4, cudaMemcpyHostToDevice)); }
     for (unsigned i = 0; i < TOTAL; ++i) {
-        unsigned *R = &in[(size_t)i * N]; const float4 q = Q[i];
-        R[12] = fbits(q.z); R[13] = 0; R[82] = fbits(q.x); R[83] = fbits(q.y);   // 0x40: origin xy in R82:R83, z and tmin in R12:R13
-        R[16] = fbits(1.f); R[17] = fbits(1e-16f); R[14] = 0; R[15] = 0;           // 0x50: direction (0, 0, 1), tmax
-        if (dir_x) { R[14] = fbits(1.f); R[16] = 0; }   // direction words x, y, z are R14, R15, R16
-        R[52] = R[12]; R[53] = R[13]; R[56] = R[82]; R[57] = R[83]; R[30] = R[16]; R[31] = R[17]; R[46] = R[14]; R[47] = R[15];
-        R[54] = 0; R[55] = 0; R[34] = (unsigned)(A >> 6); R[35] = ((((unsigned)(A >> 32) >> 6) | 0x402800u) & 0x1ffffffu) | 0x2000000u;
-        R[70] = (unsigned)(st0 >> 7); R[71] = ((unsigned)(st0 >> 32) >> 7) | start_flags;
-        R[68] = words[0]; R[69] = words[1]; R[62] = words[2]; R[63] = words[3]; R[60] = words[4]; R[61] = words[5]; R[58] = words[6]; R[59] = words[7];
+        unsigned *R = &in[(size_t)i * N];
+        lane_image(R, Q[i], A, st0, start_flags, words, dir_x);
         // the trace address is absolute: the template's stores are [R.64] with a memory descriptor, not base + offset
         if (trace) { const unsigned long long tro = (unsigned long long)dout + (unsigned long long)IMG * 4 + (unsigned long long)i * 8192; R[18] = (unsigned)tro; R[19] = (unsigned)(tro >> 32); }
         R[90] = 0; R[6] = (unsigned)(unsigned long long)dP; R[7] = (unsigned)((unsigned long long)dP >> 32); R[8] = fbits(r2);

@@ -56,26 +56,28 @@ def pred_bits(b, p, neg=0):
 TRACE_REGS = [2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71]   # answer registers stored per session by --trace (R18:R19 = this lane's absolute trace address, 128 bytes per session)
 
 
-def lop3_sel(rd, mask, new, old, stall):
-    """@P4 LOP3 Rd = mask ? new : old (truth table 0xCA)."""
-    return pred_bits(BP.lop3(rd, mask, new, old, 0xCA, stall), 4)
+def lop3_sel(rd, mask, new, old, stall, p=4):
+    """@Pp LOP3 Rd = mask ? new : old (truth table 0xCA)."""
+    return pred_bits(BP.lop3(rd, mask, new, old, 0xCA, stall), p)
 
 
-def knn_insert():
-    """The heap insert of one candidate: distance bits in R108, id in R107."""
-    P4 = (4, 0); m = lambda i: H_M[i % 3]
-    out = [A.isub(m(15), 108, H_D + 15, pg=P4, stall=1), A.isub(m(14), 108, H_D + 14, pg=P4, stall=7),
+def knn_insert(dreg=108, idreg=107, p=4):
+    """The heap insert of one candidate: distance bits in R<dreg>, id in R<idreg>, every instruction guarded @P<p>."""
+    P4 = (p, 0); m = lambda i: H_M[i % 3]
+    sel = lambda rd, mask, new, old, stall: lop3_sel(rd, mask, new, old, stall, p)
+    out = [A.isub(m(15), dreg, H_D + 15, pg=P4, stall=1), A.isub(m(14), dreg, H_D + 14, pg=P4, stall=7),
            A.sar_s32(m(15), m(15), 31, pg=P4, stall=1), A.sar_s32(m(14), m(14), 31, pg=P4, stall=7)]
     for i in range(15, 0, -1):
-        if i >= 2: out.append(A.isub(m(i - 2), 108, H_D + i - 2, pg=P4, stall=1))   # reads d[i-2] before it changes; m(i-2) shares the register of m(i+1), already used
-        out += [lop3_sel(H_D + i, m(i), 108, H_D + i, 1), lop3_sel(H_ID + i, m(i), 107, H_ID + i, 7),
-                lop3_sel(H_D + i, m(i - 1), H_D + i - 1, H_D + i, 1), lop3_sel(H_ID + i, m(i - 1), H_ID + i - 1, H_ID + i, 1)]
+        if i >= 2: out.append(A.isub(m(i - 2), dreg, H_D + i - 2, pg=P4, stall=1))   # reads d[i-2] before it changes; m(i-2) shares the register of m(i+1), already used
+        out += [sel(H_D + i, m(i), dreg, H_D + i, 1), sel(H_ID + i, m(i), idreg, H_ID + i, 7),
+                sel(H_D + i, m(i - 1), H_D + i - 1, H_D + i, 1), sel(H_ID + i, m(i - 1), H_ID + i - 1, H_ID + i, 1)]
         if i >= 2: out.append(A.sar_s32(m(i - 2), m(i - 2), 31, pg=P4, stall=1))
-    out += [ctrl.write_control(ctrl.NOP_BYTES, stall=7), lop3_sel(H_D, m(0), 108, H_D, 1), lop3_sel(H_ID, m(0), 107, H_ID, 7)]
+    out += [ctrl.write_control(ctrl.NOP_BYTES, stall=7), sel(H_D, m(0), dreg, H_D, 1), sel(H_ID, m(0), idreg, H_ID, 7)]
     return out
 
 
-def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False, cap=64, knn=None):
+def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False, cap=64, knn=None, knn4=False):
+    assert not knn4 or knn == 'full', '--knn4: with --knn full'
     assert knn is None or (knn in ('full', 'dist') and fix == 3 and sched and not quad), '--knn: with --fix 3 --sched, no --quad'
     assert cap == 64 or (fix == 3 and 64 < cap < 1 << 20), '--cap: with --fix 3'
     CAP, OUT_WORDS, QUAD_OUT_WORDS = cap, cap + 4, cap + 8   # out record: 0 count, 1 sessions, 2 rounds left, 3.. neighbour ids (host --cap N)
@@ -177,6 +179,20 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
                 body += [A.mov(QA[k], R_CUR, stall=2), A.iadd3(R_CUR, R_CUR, R_STEP, pg=h, stall=2), A.iadd3_imm(R_CNT, R_CNT, 1, pg=h, stall=2),
                          pred_bits(field(field(field(stg[3], 24, QA[k]), 32, QP[k] + 3), 40, 0, 24), QH[k])]
             body += [ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), A.iadd3_imm(100, 100, 64, pg=P4, stall=1)]
+        elif knn4:   # --knn4 (2026-12-05): up to four candidates per iteration. QH[k] = candidate k exists; its load and its whole insert are guarded by it. The four distances are computed
+            # side by side (as --quad), then the four inserts run one after another in table order (the same order, so ties come out as in the one candidate loop).
+            body += [A.isetp_reg(QH[0], 'EQ', A.RZ, A.RZ, pp=4, stall=1), A.isetp_imm(QH[1], 'GT', R_CNT2, 1, pp=4, stall=1), A.isetp_imm(QH[2], 'GT', R_CNT2, 2, pp=4, stall=1),
+                     A.isetp_imm(QH[3], 'GT', R_CNT2, 3, pp=4, stall=1), A.isetp_imm(3, 'GT', R_CNT2, 4, pp=4, stall=13)]
+            body += [(int.from_bytes(A.ldg(QP[k], 100, 16 * k, pg=(QH[k], 0), sb=2, stall=4 if k == 3 else 1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little') for k in range(4)]
+            body += [A.iadd3_imm(R_CNT, R_CNT, 1, pg=(h, 0), stall=6) for h in QH]   # each reads the one before
+            body += [A.iadd3_imm(R_CNT2, R_CNT2, 0xfffffffc, pg=P4, stall=2), ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2),   # the loads
+                     A.iadd3_imm(100, 100, 64, pg=P4, stall=1)]
+            body += [A.fadd_neg(q + a, q + a, o, pg=(QH[k], 0), stall=1) for k, q in enumerate(QP) for a, o in enumerate((82, 83, 12))]
+            body += [A.fmul(q, q, q, pg=(QH[k], 0), stall=2) for k, q in enumerate(QP)]
+            body += [A.ffma(q, q + 1, q + 1, q, pg=(QH[k], 0), stall=2) for k, q in enumerate(QP)]
+            body += [A.ffma(q, q + 2, q + 2, q, pg=(QH[k], 0), stall=7 if k == 3 else 2) for k, q in enumerate(QP)]
+            for k, q in enumerate(QP):
+                body += knn_insert(q, q + 3, QH[k])
         elif knn:
             ld4 = (int.from_bytes(A.ldg(104, 100, 0, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
             body += [ld4,
@@ -268,7 +284,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     old = BP.set_regcount(p.data, sec[0][2], nregs); assert old
     p.save(out)
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
-    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'top_reg': H_M[2] if knn else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
+    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'knn4': bool(knn4), 'top_reg': H_M[2] if knn else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
             'outputs': sorted(set(s for s, _ in outs)), 'in_ptr': IN_PTR, 'section': sec[0][2], 'group_index': g, 'group_len': 19, 'groups': [g], 'sha256': sha, 'regs': nregs,
             'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'quad': bool(quad), 'cap': cap, 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
     json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
@@ -279,6 +295,6 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True); a.add_argument('--bin', required=True); a.add_argument('--out', required=True)
-    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--cap', type=int, default=64); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full'); a.add_argument('--knn', choices=['full', 'dist'])
+    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--cap', type=int, default=64); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full'); a.add_argument('--knn', choices=['full', 'dist']); a.add_argument('--knn4', action='store_true')
     x = a.parse_args()
-    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad, x.cap, x.knn)
+    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad, x.cap, x.knn, x.knn4)

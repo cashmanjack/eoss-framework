@@ -629,8 +629,12 @@ def check(path):
            and len(tr) == ntr and all(pred(body[i]) == (7, 0) and g + GL <= i < lb and ((W(body[i]) >> 40) & 0xffffff) == 4 * k for k, i in enumerate(tr))
            and all(((W(body[i]) >> 40) & 0xffffff) % 4 == 0 and ((W(body[i]) >> 40) & 0xffffff) < 4 * 96 for i in stgs if i not in nb and i not in tr), (len(stgs), len(nb), len(tr)))
         ldgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x981]
-        ok('L5 loads: through the in pointer R92 or, in the inline test only, the record pointer R96 and the point pointer R100 (predicated @P4)',
-           all(fb(body[i], 24) in (92, 96, 100) for i in ldgs) and all(pred(body[i]) == (4, 0) for i in ldgs if fb(body[i], 24) in (96, 100)), sorted(set(fb(body[i], 24) for i in ldgs)))
+        k4 = bool(meta.get('knn4'))
+        pl = [i for i in ldgs if fb(body[i], 24) in (96, 100)]
+        ok('L5 loads: through the in pointer R92 or, in the inline test only, the record pointer R96 and the point pointer R100 (predicated @P4; a knn4 build: exactly four loads through R100, offsets 0 16 32 48 into R72 R76 R84 R104, predicated @P1 @P2 @P5 @P6, inside the inner loop)',
+           all(fb(body[i], 24) in (92, 96, 100) for i in ldgs) and (all(pred(body[i]) == (4, 0) for i in pl) if not k4 else
+           [(fb(body[i], 24), (W(body[i]) >> 40) & 0xffffff, fb(body[i], 16), pred(body[i])) for i in pl] == [(100, 16 * k, d, (p, 0)) for k, (d, p) in enumerate(zip((72, 76, 84, 104), (1, 2, 5, 6)))]
+           and all(inr[0] <= i < inr[1] for i in pl)), sorted(set(fb(body[i], 24) for i in ldgs)))
         ok('L6 the loop body between the CLOSE and the branch has no TTU instruction and no backward branch; exactly one session in the binary',
            not any(low12(b) in TTU for b in body[g + 19:ex]) and (meta['stage'] == 0 or len([1 for b in body if low12(b) in TTU]) == 19), '')
     if meta.get('rtnn') and meta.get('knn'):   # K rules (2026-12-04, kNN heap in registers; model/design_knn_rehost.md)
@@ -640,10 +644,13 @@ def check(path):
         init = [i for i in wr if i < top_i]; inloop = [i for i in wr if i >= top_i]
         ok('K1 knn: no store inside the inner loop', inr is None or not any(low12(body[i]) == 0x986 for i in range(inr[0], inr[1])), '')
         ok('K2 knn: the heap and mask registers R128..R162 are written only by 32 initializations before the loop and by @P4 instructions inside the inner loop',
-           len(init) == 32 and all(low12(body[i]) == 0x810 for i in init) and (not inloop or (inr is not None and all(inr[0] <= i < inr[1] and (pred(body[i]) == (4, 0) or low12(body[i]) == 0x918) for i in inloop))), (len(init), len(inloop)))
+           len(init) == 32 and all(low12(body[i]) == 0x810 for i in init) and (not inloop or (inr is not None and all(inr[0] <= i < inr[1] and (pred(body[i]) in (((1, 0), (2, 0), (5, 0), (6, 0)) if meta.get('knn4') else ((4, 0),)) or low12(body[i]) == 0x918) for i in inloop))), (len(init), len(inloop)))
         ok('K3 knn: no traversal unit instruction names a heap register',
            not any(((W(b) >> lo) & 0xff) in heap for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), '')
-        ok('K4 knn: inside the inner loop only P3 is written by a compare', inr is None or all(((W(body[i]) >> 81) & 7) == 3 for i in range(inr[0], inr[1]) if low12(body[i]) in (0x20c, 0x20b, 0x80c, 0x80b)), '')
+        if meta.get('knn4'):
+            ok('K5 knn4: no traversal unit instruction names a point register R72..R79, R84..R87',
+               not any(((W(b) >> lo) & 0xff) in (72, 73, 74, 75, 76, 77, 78, 79, 84, 85, 86, 87) for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), '')
+        ok('K4 knn: inside the inner loop only P3 is written by a compare (knn4: also P1 P2 P5 P6, never P0 or P4)', inr is None or all(((W(body[i]) >> 81) & 7) in ((1, 2, 3, 5, 6) if meta.get('knn4') else (3,)) for i in range(inr[0], inr[1]) if low12(body[i]) in (0x20c, 0x20b, 0x80c, 0x80b)), '')
     regs = int(next(l for l in os.popen('cuobjdump --dump-resource-usage %s' % path).read().split('Function ttu_one:')[1].split('\n') if 'REG:' in l).split('REG:')[1].split()[0])
     top = meta.get('top_reg', 95)
     ok('B14 declared registers >= highest register used + 3 (R%d)' % top, regs >= top + 3, regs)
