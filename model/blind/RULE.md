@@ -226,3 +226,13 @@ calibration, prediction or measured file for any new dataset (only dry runs and 
    4090; F138 was a 4070 Ti.
 5. The tools do not follow this revision yet: `blind_primary.py` still writes 4.02 and measures builds of the inexact program. They must be updated, with their new hashes listed here, before the first calibration;
    a prediction file that holds 4.02 does not count for row R2.
+
+## Revision, 2026-12-05 (revision 2.10, triton, before any blind dataset exists): `blind_primary.py` follows revision 2.9
+
+R2's predicted constant in the tool is 3.57. The measure step builds the exact programs itself, fresh from `~/knn` (`ttu/bench/Knn_3/make.py`, variants `fixed` and `fixedreg`), and records their hashes; the
+`--knn-orig` and `--knn-reg` options (old builds of the inexact program) are gone. A new step `r2check` runs only R2's measurement on a known input and writes nothing in `model/blind`. This closes item 5 of
+revision 2.9. No other row, constant or procedure changed. Check on the known inputs: `model/results_r2check.md` (uniform 3.54; Porto 1.42, not 1.28).
+
+```
+e014e8f3bad6  model/blind_tools/blind_primary.py
+```
