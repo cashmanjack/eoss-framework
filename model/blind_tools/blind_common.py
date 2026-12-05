@@ -148,6 +148,19 @@ def verify_frozen_v2():
     if not any(r.endswith('model_v2_rtnn.py') for r in checked): raise SystemExit('no v2 model hash found in model/FROZEN.md')
     return checked
 
+def verify_frozen_v3():
+    """The model v3 files (the code block of model/FROZEN.md that lists model_v3_rtnn.py) must still have their recorded hashes."""
+    blocks = open(os.path.join(REPO, 'model', 'FROZEN.md')).read().split('```')[1::2]; checked = []
+    block = next((b for b in blocks if 'model/v3/model_v3_rtnn.py' in b), '')
+    for line in block.strip().splitlines():
+        m = re.fullmatch(r'([0-9a-f]{12})  (\S+)', line.strip())
+        if not m: continue
+        want, rel = m.groups()
+        if sha12(os.path.join(REPO, rel)) != want: raise SystemExit('FROZEN v3 file changed: %s: refusing' % rel)
+        checked.append(rel)
+    if not any(r.endswith('model_v3_rtnn.py') for r in checked): raise SystemExit('no v3 model hash found in model/FROZEN.md')
+    return checked
+
 def out_dir(name, dry): return os.path.join(REPO, 'model', 'blind', ('dry_run_' if dry else '') + name)
 
 def refuse_if_late(out, own_prefix):
@@ -157,18 +170,18 @@ def refuse_if_late(out, own_prefix):
     late = [f for f in fs if f.startswith(('calibration_', 'measured_', 'primary_measured_'))]
     if late: raise SystemExit('measurements exist already (%s): a prediction now would not be blind: refusing' % late[0])
 
-def need_v2(out, label, data_sha, radii):
+def need_v2(out, label, data_sha, radii, ver='v2'):
     """For the measure tools: v2 predictions must be committed and pushed, for this label and data file, and cover every K of radii at that radius."""
-    fs = sorted(f for f in os.listdir(out) if f.startswith('v2_predictions_') and f.endswith('.json')) if os.path.isdir(out) else []
-    if not fs: raise SystemExit('no v2 predictions in %s: run blind_predict_v2.py first: refusing to measure' % out)
+    fs = sorted(f for f in os.listdir(out) if f.startswith(ver + '_predictions_') and f.endswith('.json')) if os.path.isdir(out) else []
+    if not fs: raise SystemExit('no %s predictions in %s: run blind_predict_%s.py first: refusing to measure' % (ver, out, ver))
     path = os.path.join(out, fs[0]); rel = os.path.relpath(path, REPO); ok, why = committed_and_pushed(rel)
     if not ok: raise SystemExit('%s is not committed and pushed (%s): refusing to measure' % (rel, why))
     P = json.load(open(path))
-    if P['label'] != label or P['data_sha256_12'] != data_sha: raise SystemExit('v2 predictions are for another label or data file: refusing')
+    if P['label'] != label or P['data_sha256_12'] != data_sha: raise SystemExit('%s predictions are for another label or data file: refusing' % ver)
     for K, r in radii.items():
         v = P['pred'].get(str(K))
-        if v is None: raise SystemExit('v2 predictions have no K %s: refusing' % K)
-        if abs(v['radius'] - r) > 1e-5 * r: raise SystemExit('v2 radius for K %s differs (%g against %g): refusing' % (K, v['radius'], r))
+        if v is None: raise SystemExit('%s predictions have no K %s: refusing' % (ver, K))
+        if abs(v['radius'] - r) > 1e-5 * r: raise SystemExit('%s radius for K %s differs (%g against %g): refusing' % (ver, K, v['radius'], r))
     return dict(file=rel, commit=why)
 
 # ---------------------------------------------------------------- clock (RULE.md revision 2.6): every timed run that misses the full clock test is repeated; runs that still miss are excluded and counted

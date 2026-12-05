@@ -189,3 +189,21 @@ be63dd811a56  model/blind_tools/blind_common.py
 aac829c2c8a0  model/blind_tools/blind_primary.py
 2309a80b1b72  model/blind_tools/diag_sample_size.py
 ```
+
+## Revision 2.8 (2026-12-04, triton, before any blind dataset exists): v3 is the primary RTNN row; a revision of which row is primary
+
+Asked for by Jack, 2026-12-04. Model files, constants and hashes are unchanged (model/FROZEN.md, "Revision (2026-12-04)").
+
+1. The RTNN search launch rows are now: PRIMARY model v3 (kNN mode); SECONDARY model v2 (kNN mode), model v1 uncalibrated (radius mode) and the calibration row v1-S (radius mode, procedure CP-RTNN unchanged, expected to clamp: FROZEN.md). TrueKNN and Arkade rows as before.
+2. Added to the allowed list under the terms of item 4: `blind_predict_v3.py` builds RTNN's tree on the new dataset with the clean dump build, with no timing, to count nodes, leaf slots and candidates on the CPU.
+3. Order: `blind_predict_v3.py` runs with `blind_predict_v2.py`, before any calibration or measurement. Both measure steps refuse without committed and pushed v3 predictions for the same data, K list and radius. `blind_score.py` reports v3 first as PRIMARY; `blind_primary.py score` reports the RTNN v1-S row as secondary.
+
+Tool hashes at this revision (replace earlier ones for these files):
+
+```
+407d1b349219  model/blind_tools/blind_common.py
+5de1c4780078  model/blind_tools/blind_measure.py
+0db40e8ea651  model/blind_tools/blind_primary.py
+1882e1646669  model/blind_tools/blind_score.py
+48373ab9bafc  model/blind_tools/blind_predict_v3.py
+```
