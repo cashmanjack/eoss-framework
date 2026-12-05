@@ -1,0 +1,294 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v210",
+ "ts": "20261205T120834",
+ "predictions_file": "model/blind/dry_run_u100000_v210/predictions_20261205T120818.json",
+ "predictions_commit": "c66ea9a",
+ "v2_predictions": {
+  "file": "model/blind/dry_run_u100000_v210/v2_predictions_20261205T120700.json",
+  "commit": "9b1f9fe"
+ },
+ "v3_predictions": {
+  "file": "model/blind/dry_run_u100000_v210/v3_predictions_20261205T120657.json",
+  "commit": "57ef354"
+ },
+ "data_sha256_12": "975d87d3548e",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "quantity": "RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)",
+ "rtnn_builds": {
+  "50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "tool_sha12": "5de1c4780078",
+ "repo_head": "098be4b",
+ "rows": {
+  "50": {
+   "mode": "radius",
+   "load_check": {
+    "points": 100000,
+    "queries": 100000,
+    "all_equal": true
+   },
+   "cmd": "~/thirdparty/blind/rtnn_clean_20261204T203117/k50/bin/optixNSearch -f /dev/shm/blind_u100000_v210_781874_comma.csv -r 0.0640416 -k 50 -p 0 -s 0 -m 0 -d 0",
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.588,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2670,
+       2670
+      ],
+      "n": 12,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2670,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2340
+     ],
+     "search_ms": 0.520957,
+     "sort_ms": 31.4717,
+     "geom_ms": 0.987212,
+     "total_ms": 40.931,
+     "kernel_ms": 0.4004
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.5648,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2130,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670
+      ],
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2670,
+      "median": 2670,
+      "max": 2670,
+      "frac_at_least_2400": 0.909,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 0.51558,
+     "sort_ms": 31.6041,
+     "geom_ms": 1.01719,
+     "total_ms": 40.8889,
+     "kernel_ms": 0.4052
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.563,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2325,
+       2325,
+       2325,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670,
+       2670
+      ],
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2670,
+      "median": 2670,
+      "max": 2670,
+      "frac_at_least_2400": 0.727,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 0.515188,
+     "sort_ms": 31.479,
+     "geom_ms": 0.989995,
+     "total_ms": 40.7864,
+     "kernel_ms": 0.4024
+    }
+   ],
+   "ok_runs": 3,
+   "excluded_below_full_clock": 0,
+   "attempts": 4,
+   "search_ms_median": 0.51558,
+   "search_ms_min": 0.515188,
+   "search_ms_max": 0.520957,
+   "all_runs_full_clock": true,
+   "lowest_clock_after_start": 2655
+  }
+ },
+ "rows_knn": {
+  "50": {
+   "mode": "knn",
+   "load_check": {
+    "points": 100000,
+    "queries": 100000,
+    "all_equal": true
+   },
+   "cmd": "~/thirdparty/blind/rtnn_clean_20261204T203117/k50/bin/optixNSearch -f /dev/shm/blind_u100000_v210_781874_comma.csv -sm knn -r 0.0640416 -k 50 -p 0 -s 0 -m 0 -d 0",
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.565,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2670
+      ],
+      "n": 11,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2670,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 1.2983,
+     "sort_ms": 31.5051,
+     "geom_ms": 0.989735,
+     "total_ms": 41.6096,
+     "kernel_ms": 1.1896
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.5908,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2145,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2670
+      ],
+      "n": 12,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2670,
+      "frac_at_least_2400": 0.917,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 1.31191,
+     "sort_ms": 31.4505,
+     "geom_ms": 1.00134,
+     "total_ms": 41.6013,
+     "kernel_ms": 1.2001
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.6022,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "samples_mhz": [
+       2325,
+       2325,
+       2325,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655,
+       2655
+      ],
+      "n": 12,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.75,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 1.29936,
+     "sort_ms": 31.6514,
+     "geom_ms": 0.99327,
+     "total_ms": 41.7537,
+     "kernel_ms": 1.1878
+    }
+   ],
+   "ok_runs": 3,
+   "excluded_below_full_clock": 0,
+   "attempts": 3,
+   "search_ms_median": 1.29936,
+   "search_ms_min": 1.2983,
+   "search_ms_max": 1.31191,
+   "all_runs_full_clock": true,
+   "lowest_clock_after_start": 2655
+  }
+ }
+}
