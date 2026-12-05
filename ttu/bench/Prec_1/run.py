@@ -4,7 +4,7 @@
     run.py tri RAW        OptiX only: leak test on shared edges and vertices
     run.py ttu RAW        a subset of the box scenes repeated with our own traversal group (stage gate, one session per ray) against OptiX's decisions
 Builds are Boxcost_1's (/dev/shm/boxcost/setup3_s0, _s1: build them first)."""
-import itertools, json, os, struct, subprocess, sys, time
+import itertools, json, os, shutil, struct, subprocess, sys, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'Boxcost_1'))
@@ -41,7 +41,7 @@ def quant_boxes(gas):
     for s in range(12):
         b = d[root + 0x20 + 8 * s: root + 0x28 + 8 * s]
         if b[4] == 0xff and b[5] == 0 and b[6] == 0 and b[7] == 0: continue
-        lo = org + np.array(b[0:6:2]) * u; hi = org + (np.array(b[1:6:2]) + 1.0) * u
+        lo = org + np.array(list(b[0:6:2])) * u; hi = org + (np.array(list(b[1:6:2])) + 1.0) * u
         out.append((lo, hi, b[7] & 0x3f))
     return out, u
 
@@ -60,7 +60,10 @@ def inflation(R, lo, hi, scale):
     """smallest d >= 0 with the ray hitting the box grown by d on every side (bisection; 0 if it hits the box)."""
     o, tmin, d, tmax = R[:, 0:3], R[:, 3], R[:, 4:7], R[:, 7]
     a = np.zeros(len(R)); b = np.full(len(R), scale)
-    while not slab(o, d, tmin, tmax, lo - b[:, None], hi + b[:, None]).all(): b *= 4
+    for _ in range(200):
+        if slab(o, d, tmin, tmax, lo - b[:, None], hi + b[:, None]).all(): break
+        b *= 4
+    else: sys.exit('a ray no inflation can hit')
     for _ in range(90):
         m = 0.5 * (a + b); h = slab(o, d, tmin, tmax, lo - m[:, None], hi + m[:, None]); b = np.where(h, m, b); a = np.where(h, a, m)
     return np.where(slab(o, d, tmin, tmax, lo, hi), 0.0, b)
@@ -88,7 +91,8 @@ def box_rays(lo, hi, u):
                 add('axis%d' % int(np.log2(D)), (x, c[1] - D * u[1], c[2]), (0, 1, 0))
     for D in (1.0, 256.0, 65536.0):   # head on, stopping short of the face
         for g in cells:
-            ox = np.float32(lo[0] - D * u[0]); add('short%d' % int(np.log2(D)), (ox, c[1], c[2]), (1, 0, 0), 0.0, np.float32(lo[0] - g * u[0] - float(ox)))
+            ox = np.float32(lo[0] - D * u[0]); end = np.float32(lo[0] - g * u[0] - float(ox))
+            if end > 0: add('short%d' % int(np.log2(D)), (ox, c[1], c[2]), (1, 0, 0), 0.0, end)
     for D in (4.0, 256.0, 65536.0, 2.0 ** 20):   # oblique rays aimed at points just outside / inside the +x face
         for k in range(400):
             g = (-1 if k % 2 else 1) * 2.0 ** -rng.uniform(-1, 16)
@@ -177,12 +181,20 @@ def mesh(n, S, C, flat=False):
     return V.reshape(-1, 3), F, idx
 
 
+def tri_build():
+    """the same checked stage 0 host beside the TRIANGLE device program (its closest hit returns the primitive index)."""
+    d = TOP + '/tribin'; os.makedirs(d, exist_ok=True)
+    for x in ('setup3_s0', 'setup3_s0.checked', 'setup3_s0.layout.json', 'words.txt'): shutil.copy(os.path.join(B.TOP, x), d)
+    B.T2.sh(['nvcc', '-O2', '-arch=sm_89', '-ptx', '-I' + os.path.expanduser('~/optix_sdk/include'), '-o', d + '/setup3_dev.ptx', os.path.join(B.S3, 'setup3_dev.cu')])
+    return d + '/setup3_s0'
+
+
 def tri_launch(raw, name, V, F, o, d):
     mf = '%s/%s.tri' % (TOP, name); V[F].astype('<f4').tofile(mf)
     R = np.zeros((len(o), 8), '<f4'); R[:, 0:3] = o; R[:, 4:7] = d; R[:, 7] = 1e30
     rf = '%s/%s.rays' % (TOP, name); R.tofile(rf)
     ref = '%s/%s.ref' % (TOP, name); out = stamp(raw, name)
-    launch(S0, rf, out, 'tris:' + mf, ['--no-ttu', '--dump-ref', ref])
+    launch(tri_build(), rf, out, 'tris:' + mf, ['--no-ttu', '--dump-ref', ref])
     a = np.fromfile(ref, np.uint32).reshape(-1, 8)
     for f in (ref, rf, mf, out): os.remove(f)
     assert len(a) == len(o)
@@ -210,6 +222,12 @@ def tri(raw):
             hit, prim = tri_launch(raw, 'tri', V, F, o, dd.astype(np.float32))
             res.append(dict(case='jitter', S=S, C=C, D_over_S=DS, target=target, rays=NR, leaks=int((~hit).sum())))
             print('tri S %-9g C %-6g D/S %-6g %-6s leaks %d of %d' % (S, C, DS, target, (~hit).sum(), NR), flush=True)
+    V, F, idx = mesh(n, 1.0, 0.0)   # control: every 100th triangle removed, rays at all centroids must leak exactly at the removed ones
+    cen = V[F].astype(np.float64).mean(1); cen = cen[:len(cen) // 32 * 32]; keep = np.arange(len(F)) % 100 != 0
+    hit, prim = tri_launch(raw, 'ctl', V, F[keep], (cen - [0, 0, 4]).astype(np.float32), np.tile([0, 0, 1], (len(cen), 1)).astype(np.float32))
+    back = np.arange(len(F))[keep]
+    res.append(dict(case='control', rays=len(cen), leaks=int((~hit).sum()), removed=int((~keep[:len(cen)]).sum()), wrong_prim=int((back[prim[hit]] != np.nonzero(hit)[0]).sum())))
+    print('control', res[-1], flush=True)
     for S, C in ((1.0, 0.0), (1.0, 1024.0), (2.0 ** -6, 0.0), (1024.0, 0.0), (1.0, 2.0 ** 20)):   # exact lattice: vertices, edge and diagonal midpoints exactly representable
         V, F, idx = mesh(n, S, C, flat=True)
         k = np.arange(2, n - 2)
