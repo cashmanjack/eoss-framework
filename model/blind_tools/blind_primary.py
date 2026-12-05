@@ -23,7 +23,10 @@ LTK, LAR, FLOAT_FACTOR, PIN_MS_PER_MB, REG_SPEEDUP = 5800., 21000., 0.09, 0.33, 
 # R3 (RTNN unsorted over sorted launch time), FROZEN.md: F123 reuse feature share model parameters (notes/q11/reuse_feature.json share_k1), reference scale KK
 # (82 / (total of notes/q5/reuse/reuse_1e5_random.txt / (142 x 2 x 39 x 32))), refit [c0, cq, m] of F127 (nodes variant, fit on the 100,000 point configurations, notes/q12/rtnn_refit.txt)
 REUSE_PAR = [0.9217759653897342, 1.2142384778735833, 474.7808440960617, 2.096519299286437, 1.0]; REUSE_KK = 7.4551018979027885; REORD_FIT = [114.09, 5.52, 1.43]
-RP = TP + '/blind/rp'; DUMPS = TP + '/blind/dumps'
+RP = TP + '/blind/rp'
+# the private BVH dumps live on local scratch, outside home and git (2026-12-05)
+_SCRATCH = '/local/scratch/a/cashman3'
+DUMPS = os.environ.get('BLIND_DUMPS') or (_SCRATCH + '/blind_dumps' if os.path.isdir(_SCRATCH) else '/var/tmp/cashman3_blind_dumps')
 
 def args():
     ap = argparse.ArgumentParser(); ap.add_argument('step', choices=['preflight', 'calibrate', 'predict', 'measure', 'score', 'r2check']); ap.add_argument('name')
@@ -134,7 +137,7 @@ def dump_dir(K, cfg): return '%s/%s%s_K%d_%s' % (DUMPS, 'dry_run_' if A.dry_run 
 def dump_run(K, r, cfg, N):
     """Build the BVH with RTNN and dump it (RTNN_DUMP: gas, points, radius, the queries in launch order). The process is killed through its own handle as soon as the query file is complete;
     stdout and stderr are discarded (no timing of any kind is taken or kept). Dump files are private (never in git)."""
-    exe = RT[K]; d = dump_dir(K, cfg)
+    exe = RT[K]; d = dump_dir(K, cfg); os.makedirs(DUMPS, mode=0o700, exist_ok=True)
     if os.path.exists(d): raise SystemExit('dump directory exists: ' + d)
     os.makedirs(d); B.idle_check()
     src, spts = rtnn_input()
@@ -148,7 +151,7 @@ def dump_run(K, r, cfg, N):
     p.kill(); p.wait()
     checked = bc.check_dump(d, spts, spts) if ok else None
     files = {n: dict(bytes=os.path.getsize(os.path.join(d, n)), sha256_12=bc.sha12(os.path.join(d, n))) for n in sorted(os.listdir(d))}
-    return dict(dir=d.replace(HOME, '~'), flags=SORT_FLAGS[cfg], ok=ok, files=files, load_check=checked, timing_kept=False)
+    return dict(dir=os.path.basename(d), flags=SORT_FLAGS[cfg], ok=ok, files=files, load_check=checked, timing_kept=False)
 def dump_all(pts, N, cal):
     out = {}
     for K in KS:
@@ -260,8 +263,8 @@ def do_preflight():
     size = os.path.getsize(A.data); free = shutil.disk_usage('/dev/shm').free
     if free < 20 * size + (1 << 30): stop('/dev/shm has %d bytes free' % free)
     need = 2 * len(KS) * 250 * N if 'rtnn' in MAPS else 0
-    q = bc.sh(['quota', '-w']).stdout.split('\n'); f = [l.split() for l in q if l.startswith('min.')]
-    if f and (int(f[0][2].rstrip('*')) - int(f[0][1].rstrip('*'))) * 1024 < need + (1 << 29): stop('home quota: the BVH dumps need about %d bytes' % need)
+    base = DUMPS if os.path.isdir(DUMPS) else os.path.dirname(DUMPS)
+    if shutil.disk_usage(base).free < need + (1 << 30): stop('the BVH dumps need about %d bytes in %s' % (need, base))
     # builds
     exes = []
     if 'rtnn' in MAPS:
@@ -394,16 +397,18 @@ def meas_ark(pts, N, pred):
 def ncu_launch_ns(txt):
     """Sum of gpu__time_duration over all optixLaunch kernels in an ncu --csv output (ns)."""
     import csv, io
-    tot = 0.0; n = 0
+    tot = 0.0; n = 0; each = []
     for rec in csv.reader(io.StringIO(txt)):
-        if len(rec) > 5 and rec[-1].replace(',', '').replace('.', '').isdigit() and 'gpu__time_duration' in ''.join(rec): tot += float(rec[-1].replace(',', '')); n += 1
-    return dict(launch_sum_ms=tot / 1e6 if n else None, launches=n)
+        if len(rec) > 5 and rec[-1].replace(',', '').replace('.', '').isdigit() and 'gpu__time_duration' in ''.join(rec): tot += float(rec[-1].replace(',', '')); n += 1; each.append(float(rec[-1].replace(',', '')))
+    # rounds and unfinished queries as the program printed them; one optixLaunch per round, in launch order (RULE.md revision 2.13)
+    e = re.search(r'E2E rep 0 rounds (\d+) left (\d+)', txt); rounds, left = (int(e.group(1)), int(e.group(2))) if e else (None, None)
+    return dict(launch_sum_ms=tot / 1e6 if n else None, launches=n, rounds=rounds, left=left, beyond_15_ms=sum(each[15:]) / 1e6 if n and n == rounds else None)
 def knn_builds():
     """The exact builds of RULE.md revision 2.9 (ttu/bench/Knn_3/make.py, variants fixed and fixedreg), built fresh from ~/knn for this process and removed at exit."""
     import importlib.util, shutil, hashlib
     mk = os.path.join(bc.REPO, 'ttu', 'bench', 'Knn_3', 'make.py'); sp = importlib.util.spec_from_file_location('knnmake', mk); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
     out = {}; info = dict(make_sha12=bc.sha12(mk))
-    for name, v in (('original', 'fixed'), ('register_heap', 'fixedreg')):
+    for name, v in (('original', 'fixedn'), ('register_heap', 'fixedregn')):
         d = '%s_knn_%s' % (SCR, v); shutil.rmtree(d, ignore_errors=True); atexit.register(shutil.rmtree, d, True); out[name] = M.make(d, v)
         info[name] = dict(variant=v, host_sha12=bc.sha12(d + '/knn_host'), ptx_sha12=bc.sha12(d + '/knn.ptx'))
     return out, info
@@ -414,8 +419,11 @@ def meas_knn_runs(data, queries, r0):
         runs = []
         for i in range(3):
             x = run_m(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', data, queries, '16', repr(r0)],
-                    d, {'TMPDIR': HOME + '/ncutmp'}, 1800); txt = strip(x); x.update(ncu_launch_ns(txt)); runs.append(x)
-        out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if bc.used(x)]), full_clock=bc.all_full(runs), below_full_clock=bc.n_below(runs))
+                    d, {'TMPDIR': HOME + '/ncutmp'}, 1800); txt = strip(x); x.update(ncu_launch_ns(txt))
+            if x['rc'] == 0 and (x['left'] != 0 or x['beyond_15_ms'] is None): raise SystemExit('R2 %s: unfinished queries or launches differ from rounds (rounds %s, left %s, launches %s): refusing' % (name, x['rounds'], x['left'], x['launches']))
+            runs.append(x)
+        good = [x for x in runs if bc.used(x)]
+        out[name] = dict(runs=runs, rounds_used=sorted({x['rounds'] for x in good}), median_beyond_15_ms=med([x['beyond_15_ms'] for x in good]), median_ms=med([x['launch_sum_ms'] for x in good]), full_clock=bc.all_full(runs), below_full_clock=bc.n_below(runs))
     return out
 def meas_knn(pts, N, pred):
     cal = json.load(open(latest('calibration_'))); r0 = cal['trueknn']['r0'] if 'trueknn' in cal else r0_rule(cKDTree(pts[:, :3]), pts[:, :3])
@@ -426,7 +434,7 @@ def do_r2check():
     else: r0 = A.r0
     m = meas_knn_runs(data, q, r0)
     for name in ('original', 'register_heap'):
-        print(name, 'median launch sum ms', m[name]['median_ms'], '| runs', [x['launch_sum_ms'] for x in m[name]['runs']], '| launches', [x['launches'] for x in m[name]['runs']], '| rc', [x['rc'] for x in m[name]['runs']], '| full clock', m[name]['full_clock'])
+        print(name, 'rounds used', m[name]['rounds_used'], '| median ms of rounds beyond 15', m[name]['median_beyond_15_ms'], '| median launch sum ms', m[name]['median_ms'], '| runs', [x['launch_sum_ms'] for x in m[name]['runs']], '| launches', [x['launches'] for x in m[name]['runs']], '| rc', [x['rc'] for x in m[name]['runs']], '| full clock', m[name]['full_clock'])
     o, g = m['original']['median_ms'], m['register_heap']['median_ms']
     print('R2 measured', six(o / g) if o and g else None, '| predicted constant', REG_SPEEDUP, '| r0', r0, '| data', os.path.basename(data), bc.sha12(data), '| queries', os.path.basename(q), bc.sha12(q))
 def do_measure():
@@ -489,6 +497,9 @@ def do_score():
             if 'below_full_clock' in x: ex_.append(x['below_full_clock'])
             for v in x.values(): count_(v)
     count_(M); L.append('Runs that stayed below full clock after %d attempts (kept, used and flagged): %d.' % (bc.CLOCK_TRIES, sum(ex_)))
+    for k in ('original', 'register_heap'):
+        e = M['knn'][k]
+        if 'rounds_used' in e: L.append('R2 %s: rounds used %s; median GPU time of the rounds beyond 15: %s ms of a launch sum of %s ms.' % (k.replace('_', ' '), e['rounds_used'], six(e['median_beyond_15_ms']), six(e['median_ms'])))
     write(sm_, '\n'.join(L) + '\n'); print('\n'.join(L)); print('COMMIT (scores):', commit([sj, sm_], 'primary scores for %s' % A.name), flush=True)
 def _clock_flags(M):
     f = []
