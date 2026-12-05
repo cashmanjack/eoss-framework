@@ -51,6 +51,13 @@ def main():
         if '--ncu-kernel' in extra:
             i = extra.index('--ncu-kernel'); kern = extra[i + 1]; del extra[i:i + 2]
         ncu = [os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', kern, '--cache-control', 'none', '--clock-control', 'none', '--metrics', metrics, '--csv', '--page', 'raw', '--log-file', csvf]
+    if '--ncu-rep' in extra:   # same, but per instruction counters into a report file (private: it holds the code of our own process): --ncu-rep FILE [--ncu-kernel NAME]
+        i = extra.index('--ncu-rep'); repf = extra[i + 1]; del extra[i:i + 2]
+        kern = 'ttu_one'
+        if '--ncu-kernel' in extra:
+            i = extra.index('--ncu-kernel'); kern = extra[i + 1]; del extra[i:i + 2]
+        if os.path.exists(repf): sys.exit('refused: %s exists' % repf)
+        ncu = [os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', kern, '--cache-control', 'none', '--clock-control', 'none', '--section', 'SourceCounters', '-o', repf]
     cmd = ['timeout', '-k', '2', '30'] + ncu + [build, os.path.join(d, ptxname), os.path.join(d, 'words.txt'), out] + extra
     print('sha256', sha, '| stage', meta['stage'], '| rounds', meta['rounds'], '| inline', meta['inline'], '|', ' '.join(extra))
     r = subprocess.run(cmd, env=env)

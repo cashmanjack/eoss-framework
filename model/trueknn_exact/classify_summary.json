@@ -1,0 +1,90 @@
+[
+ {
+  "data": "uni1m",
+  "k": 5,
+  "build": "probe_orig",
+  "rounds": 5,
+  "wrong": 78878,
+  "wrong_kth_beyond_radius": 78878,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 136747,
+  "wrong_true_kth_beyond_radius": 78878
+ },
+ {
+  "data": "uni1m",
+  "k": 5,
+  "build": "probe_fix",
+  "rounds": 5,
+  "wrong": 0,
+  "wrong_kth_beyond_radius": 0,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 0,
+  "wrong_true_kth_beyond_radius": 0
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "build": "probe_orig",
+  "rounds": 6,
+  "wrong": 1430,
+  "wrong_kth_beyond_radius": 1430,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 3713,
+  "wrong_true_kth_beyond_radius": 1430
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "build": "probe_fix",
+  "rounds": 6,
+  "wrong": 0,
+  "wrong_kth_beyond_radius": 0,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 0,
+  "wrong_true_kth_beyond_radius": 0
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "build": "probe_orig",
+  "rounds": 20,
+  "wrong": 56402,
+  "wrong_kth_beyond_radius": 56402,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 323508,
+  "wrong_true_kth_beyond_radius": 56402
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "build": "probe_fix",
+  "rounds": 21,
+  "wrong": 0,
+  "wrong_kth_beyond_radius": 0,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 0,
+  "wrong_true_kth_beyond_radius": 0
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "build": "probe_orig",
+  "rounds": 20,
+  "wrong": 120343,
+  "wrong_kth_beyond_radius": 120343,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 121732,
+  "wrong_true_kth_beyond_radius": 120343
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "build": "probe_fix",
+  "rounds": 21,
+  "wrong": 0,
+  "wrong_kth_beyond_radius": 0,
+  "wrong_kth_within_radius": 0,
+  "right_kth_beyond_radius": 0,
+  "wrong_true_kth_beyond_radius": 0
+ }
+]
