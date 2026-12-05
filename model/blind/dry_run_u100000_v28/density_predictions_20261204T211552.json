@@ -1,0 +1,28 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v28",
+ "ts": "20261204T211552",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "N": 100000,
+ "ks": [
+  50
+ ],
+ "T": 3.0,
+ "sample": 20000,
+ "seed": 9,
+ "rule": "RT beats hubs if p99/median is below T",
+ "meaning": "\"RT\" is the faster of RTNN and TrueKNN, device scope as F247; \"hubs\" is CLOVER hubs.",
+ "T_origin": "T = 3 was chosen on 2026-12-03, before any blind dataset, from the six sets of F517 at K 50 (uniform 1M, dragon, Manuscript 1.1 to 1.5, where RT wins; Porto 1M, Gowalla, Glove 3D 5 to 58). The six were looked at after their results were known: T is not fitted blind and is not evidence on those sets.",
+ "rule_sha12": "15bfdd11eefc",
+ "repo_head": "71f6b91",
+ "tool_sha12": "9218de0ace09",
+ "pred": {
+  "50": {
+   "median": 0.0496713,
+   "p99": 0.0643733,
+   "ratio": 1.29599,
+   "call": "RT beats hubs"
+  }
+ }
+}
