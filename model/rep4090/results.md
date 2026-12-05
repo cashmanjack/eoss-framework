@@ -41,6 +41,7 @@ Triangle costs were not repeated. DRAM is measured in SM cycles on different mem
 | s = 0.1 | 1.11 | 1.18 (1.10 to 1.18) | 2.01 | 1.99 |
 | s = 0.4 | 1.07 | 1.08 | 2.00 | 2.00 |
 | s = 1 | 1.06 | 1.05 | 2.00 | 2.00 |
+NOTE (2026-12-05, F641, model/sibhit/results.md): the identical miss row and the soup s = 0 (hit) row differ in scene. Their difference is the query length, not hit against miss: on one scene both give 1.30. This applies to F540 and F614.
 Cause arms not repeated. The driver differs from triton's only in the block that reaches SM 1 (64, not 71) and the block count (65): sus4090.py.
 
 ## Predictions

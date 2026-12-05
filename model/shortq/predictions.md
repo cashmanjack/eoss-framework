@@ -10,3 +10,9 @@ Known: F264 ran a loop build with a 16 byte record at about 96 rays per microsec
 - Q5: --lean-st gives at least 1.3 times the base rate. (65 percent)
 - Q6: base at 8 active lanes gives at least 0.7 times the rays per microsecond of 32 lanes (so the limit is per ray, not per TTUGO). (50 percent)
 - Q7: every ray of every run equals OptiX. (90 percent)
+
+## Added after the first sweep (2026-12-05; written before these builds ran)
+Seen: 43 rays per microsecond with the 56 byte record, 73 to 77 with 4 stored words, 105 with one 16 byte record; the LSU data pipe is busiest in the last. Question: does 105 move when the kernel's loads are also cut?
+Three more existing build options with --coal: L1 allocating ray loads (--lean-ld); constants kept in registers (--hoist, 96 registers); both. 13 and 20 warps, par:16:s and tri1.
+- Q9: at least one of the three gives 1.15 times the 105 or more at 20 warps (so 105 is still the kernel's limit). (65 percent)
+- Q10: none gives more than 250 rays per microsecond. (80 percent)
