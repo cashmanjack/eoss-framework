@@ -12,3 +12,8 @@ and inside the whole search. 30 warm searches per version and mode, three proces
 - B3: in the whole search, optixAccelBuild plus synchronize differs between versions by under 1.5 ms. The extra of ours (against the program) sits mostly in the memory calls and the free.
 - B4: in the whole search, ours is still at least 2 ms above the program, as in F571.
 - B5: so there is nothing in input or options to make identical, and the F571 totals stand.
+
+## Follow up (written after the first measurement: B1, B2 and B3 held; memory calls in the search 2.7, 5.0, 7.4 ms for program, register heap, ours, and about 13 ms when the trees are built back to back)
+Hypothesis: the memory calls wait for deferred work left by the tree before; time between trees hides it. Test on the program only, trees alone, with an idle host wait of 0, 1, 2, 4, 8 ms after each tree (not counted in the build).
+- G1: memory calls fall steadily with the wait, from about 13 ms at 0 to under 4 ms at 4 ms of wait per tree.
+- G2: of the memory calls, the allocation of the tree's output buffer plus temporary buffer is over 90 percent; the size query is under 10 percent.

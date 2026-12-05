@@ -58,7 +58,7 @@ enum { PH_BUILD, PH_CAPTURE, PH_TABLE, PH_PREP, PH_LAUNCH, PH_DOWN, PH_HOST, PH_
 static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_table", "prep_upload", "search_launch", "download", "host"};
 
 static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShaderBindingTable &sbt, const std::vector<float4> &P, std::vector<float4> Q, float r0,
-                   const unsigned *words, bool dir_x, int reps, bool dry, bool first, const char *lists, const char *json)
+                   const unsigned *words, bool dir_x, int reps, bool dry, bool first, const char *lists, const char *json, bool build_only = false)
 {
     const int K = 16, LANES = 128, OW = 68, npts = (int)P.size();
     if (first) { Q.resize(std::min<size_t>(Q.size(), LANES)); reps = 1; }
@@ -81,6 +81,10 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
     size_t unfinished = 0;
     for (int rep = 0; rep < reps; ++rep) {
         double ph[PH_N] = {0}; std::string rounds_js;
+        double bb[4] = {0};   // the build phase in parts: box kernel, memory calls before the build, optixAccelBuild + synchronize, free of the temporary buffer
+        std::chrono::steady_clock::time_point bp;
+        auto blap = [&](int k) { const auto t = std::chrono::steady_clock::now(); bb[k] += std::chrono::duration<double, std::milli>(t - bp).count(); bp = t; };
+        int straddles = 0;
         CK(cudaDeviceSynchronize());
         const auto tstart = std::chrono::steady_clock::now(); auto tp = tstart;
         auto lap = [&](int k) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; };
@@ -92,17 +96,24 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             ++rd; const int na = (int)active.size(); const unsigned blocks = (na + LANES - 1) / LANES, TOTAL = blocks * LANES;
             lap(PH_HOST);
             // ---- tree ----
-            e2e_aabbs<<<(npts + 255) / 256, 256>>>(dP, daabb, r, npts); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            bp = std::chrono::steady_clock::now();
+            e2e_aabbs<<<(npts + 255) / 256, 256>>>(dP, daabb, r, npts); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); blap(0);
             CUdeviceptr dbb = (CUdeviceptr)daabb; unsigned gflags = OPTIX_GEOMETRY_FLAG_NONE; OptixBuildInput bi{}; bi.type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES;
             bi.customPrimitiveArray.aabbBuffers = &dbb; bi.customPrimitiveArray.numPrimitives = npts; bi.customPrimitiveArray.strideInBytes = 24; bi.customPrimitiveArray.flags = &gflags; bi.customPrimitiveArray.numSbtRecords = 1;
             OptixAccelBuildOptions ao{}; ao.buildFlags = OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
             OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi, 1, &bs));
             CUdeviceptr tmp, gas; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes));
             { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }
-              for (auto h_ : held) cudaFree((void *)h_); }
-            OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+              straddles += (int)held.size(); for (auto h_ : held) cudaFree((void *)h_); }
+            blap(1); OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); blap(2); CK(cudaFree((void *)tmp)); blap(3);
             if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes >= 0x100000000ull) { fprintf(stderr, "the GAS straddles a 4 GB boundary\n"); return 2; }
             lap(PH_BUILD);
+            if (rep == 0 && getenv("BUILDHASH")) {   // in the discarded search only: what goes into the build
+                std::vector<unsigned char> b((size_t)npts * 24); CK(cudaMemcpy(b.data(), daabb, b.size(), cudaMemcpyDeviceToHost));
+                unsigned long long f = 1469598103u; for (unsigned char c : b) f = (f ^ c) * 16777619u;
+                printf("BH round %d temp %zu output %zu boxes %08x\n", rd, (size_t)bs.tempSizeInBytes, (size_t)bs.outputSizeInBytes, (unsigned)(f ^ (f >> 32))); lap(PH_HOST);
+            }
+            if (build_only) { r = r * 2.0f; if (rd >= 11) break; continue; }   // the 11 trees of the Porto search and nothing else
             // ---- one OptiX ray: the instance node ----
             cp.handle = h; CK(cudaMemset(cp.inst, 0, 18 * 8)); CK(cudaMemset(cp.nbr, 0, 4)); CK(cudaMemset(cp.ncand, 0, 4));
             CK(cudaMemcpy(dQ1, q1.data(), sizeof(float4), cudaMemcpyHostToDevice)); CK(cudaMemcpy((void *)dcp, &cp, sizeof cp, cudaMemcpyHostToDevice));
@@ -171,11 +182,13 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             lap(PH_HOST);
         }
         lap(PH_HOST);
+        printf("BB rep %d aabb %.6f mem %.6f accel %.6f free %.6f straddles %d\n", rep, bb[0], bb[1], bb[2], bb[3], straddles);
         if (!dry) CK(cudaMemcpy(res.data(), dres, (size_t)nq * 128, cudaMemcpyDeviceToHost));
         lap(PH_DOWN);
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tstart).count();
         fprintf(jf, "%s\n  {\"total\": %.6f, \"left_active\": %zu", rep ? "," : "", total, (dry || first) ? (size_t)0 : active.size());
         for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
+        fprintf(jf, ", \"bb_aabb\": %.6f, \"bb_mem\": %.6f, \"bb_accel\": %.6f, \"bb_free\": %.6f, \"straddles\": %d", bb[0], bb[1], bb[2], bb[3], straddles);
         fprintf(jf, ", \"rounds\": [%s]}", rounds_js.c_str());
         printf("e2e rep %d: %d rounds, total %.3f ms, build %.3f, launch %.4f, table %.3f\n", rep, rd, total, ph[PH_BUILD], ph[PH_LAUNCH], ph[PH_TABLE]); fflush(stdout);
     }
