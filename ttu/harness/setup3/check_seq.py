@@ -625,7 +625,7 @@ def check(path):
                len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and len(lo_w) == 4 and len(hi_w) == 4 and len(wr) == 8 and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
                and all(same(body[i], AS.mov(rd_(body[i]), 117)) and i < top for i in hi_w), (lo_w, hi_w, wr))
         ok('L4 stores: all through the out pointer R4 at slots 0..95, except the neighbour stores (one, [R116], predicated @P6, offset 0, in a full inline test; none through R116 in a quad build, see L4q) and, in a trace build only, 22 unpredicated stores [R18 + 4k] k < 22 inside the loop',
-           all(fb(body[i], 24) in (4, 116, 18) + (QA if quad else ()) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' and not quad else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
+           all(fb(body[i], 24) in (4, 116, 18) + (QA if quad else ()) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' and not quad and not meta.get('knn') else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
            and len(tr) == ntr and all(pred(body[i]) == (7, 0) and g + GL <= i < lb and ((W(body[i]) >> 40) & 0xffffff) == 4 * k for k, i in enumerate(tr))
            and all(((W(body[i]) >> 40) & 0xffffff) % 4 == 0 and ((W(body[i]) >> 40) & 0xffffff) < 4 * 96 for i in stgs if i not in nb and i not in tr), (len(stgs), len(nb), len(tr)))
         ldgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x981]
@@ -633,6 +633,17 @@ def check(path):
            all(fb(body[i], 24) in (92, 96, 100) for i in ldgs) and all(pred(body[i]) == (4, 0) for i in ldgs if fb(body[i], 24) in (96, 100)), sorted(set(fb(body[i], 24) for i in ldgs)))
         ok('L6 the loop body between the CLOSE and the branch has no TTU instruction and no backward branch; exactly one session in the binary',
            not any(low12(b) in TTU for b in body[g + 19:ex]) and (meta['stage'] == 0 or len([1 for b in body if low12(b) in TTU]) == 19), '')
+    if meta.get('rtnn') and meta.get('knn'):   # K rules (2026-12-04, kNN heap in registers; model/design_knn_rehost.md)
+        inr = meta.get('inner'); top_i = meta['loop_top']
+        heap = range(128, 163); other = (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d)
+        wr = [i for i, b in enumerate(body[:ex]) if low12(b) not in other and low12(b) not in TTU and ((W(b) >> 16) & 0xff) in heap]
+        init = [i for i in wr if i < top_i]; inloop = [i for i in wr if i >= top_i]
+        ok('K1 knn: no store inside the inner loop', inr is None or not any(low12(body[i]) == 0x986 for i in range(inr[0], inr[1])), '')
+        ok('K2 knn: the heap and mask registers R128..R162 are written only by 32 initializations before the loop and by @P4 instructions inside the inner loop',
+           len(init) == 32 and all(low12(body[i]) == 0x810 for i in init) and (not inloop or (inr is not None and all(inr[0] <= i < inr[1] and (pred(body[i]) == (4, 0) or low12(body[i]) == 0x918) for i in inloop))), (len(init), len(inloop)))
+        ok('K3 knn: no traversal unit instruction names a heap register',
+           not any(((W(b) >> lo) & 0xff) in heap for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), '')
+        ok('K4 knn: inside the inner loop only P3 is written by a compare', inr is None or all(((W(body[i]) >> 81) & 7) == 3 for i in range(inr[0], inr[1]) if low12(body[i]) in (0x20c, 0x20b, 0x80c, 0x80b)), '')
     regs = int(next(l for l in os.popen('cuobjdump --dump-resource-usage %s' % path).read().split('Function ttu_one:')[1].split('\n') if 'REG:' in l).split('REG:')[1].split()[0])
     top = meta.get('top_reg', 95)
     ok('B14 declared registers >= highest register used + 3 (R%d)' % top, regs >= top + 3, regs)

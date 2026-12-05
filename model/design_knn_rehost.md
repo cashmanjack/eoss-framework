@@ -44,3 +44,6 @@ check_seq cannot see data hazards in the insert chain; only exactness catches th
 
 ## Gate 1 result (2026-12-04, results_next4.md)
 Passed only with our ray along +x, the program's direction (rtnn_host --dir-x; the reference module built with -DDIRX): every query of every round, uniform and Porto, same points as OptiX and as the unchanged program. With our usual +z ray the points differ (the borderline leaf slots depend on the direction) and one query of 262,144 got a point OptiX did not call (unexplained). So: the kNN build fires +x, and the gate is rerun on every new input. Next (not started): the heap in registers.
+
+## Built and measured (2026-12-04, results_knn23.md)
+Heap in registers built as designed (95 instruction insert, 168 registers). Our heaps match the program's list for list in every round. Not done: building the point table on the GPU.
