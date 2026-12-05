@@ -1,0 +1,115 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v212",
+ "predictions": "primary_predictions_20261205T133456.json",
+ "measured": "primary_measured_20261205T153520.json",
+ "rows": [
+  {
+   "version": "SECONDARY (calibration row v1-S, radius mode)",
+   "row": "RTNN K50",
+   "predicted": 0.221183,
+   "measured": 0.492323,
+   "ratio": 2.22586,
+   "ln_ratio": 0.800145,
+   "inside_2": false,
+   "below_full_clock": 0
+  },
+  {
+   "version": "SECONDARY (uncalibrated v1)",
+   "row": "RTNN K50",
+   "predicted": 0.172399,
+   "measured": 0.492323,
+   "ratio": 2.85572,
+   "ln_ratio": 1.04932,
+   "inside_2": false,
+   "below_full_clock": 0
+  },
+  {
+   "version": "PRIMARY",
+   "row": "TrueKNN k16",
+   "predicted": 1.45669,
+   "measured": 2.9112,
+   "ratio": 1.9985,
+   "ln_ratio": 0.692399,
+   "inside_2": true,
+   "below_full_clock": 0
+  },
+  {
+   "version": "PRIMARY",
+   "row": "Arkade",
+   "predicted": 0.300579,
+   "measured": 0.7955,
+   "ratio": 2.64656,
+   "ln_ratio": 0.97326,
+   "inside_2": false,
+   "below_full_clock": 1
+  },
+  {
+   "version": "RELATIVE",
+   "row": "R1 Arkade pinned over device",
+   "predicted": 5.39153,
+   "measured": 3.56832,
+   "ratio": 0.661838,
+   "ln_ratio": -0.412734,
+   "inside_2": true,
+   "below_full_clock": 1
+  },
+  {
+   "version": "RELATIVE",
+   "row": "R3 RTNN K50 unsorted over sorted kernel time",
+   "predicted": 1.29466,
+   "measured": 1.48577,
+   "ratio": 1.14762,
+   "ln_ratio": 0.137687,
+   "inside_2": true,
+   "below_full_clock": 0
+  },
+  {
+   "version": "RELATIVE",
+   "row": "R2 kNN register heap speedup",
+   "predicted": 3.57,
+   "measured": 3.28473,
+   "ratio": 0.920093,
+   "ln_ratio": -0.0832811,
+   "inside_2": true,
+   "below_full_clock": 1
+  }
+ ],
+ "summary": {
+  "primary": {
+   "rows": 2,
+   "measured_rows": 2,
+   "missing": 0,
+   "invalid": 0,
+   "flagged_low_clock": 1,
+   "inside_factor_2": 1,
+   "rms_ln_ratio": 0.844586,
+   "median_abs_ln_ratio": 0.83283,
+   "worst_ratio": 2.64656
+  },
+  "secondary": {
+   "rows": 2,
+   "measured_rows": 2,
+   "missing": 0,
+   "invalid": 0,
+   "flagged_low_clock": 0,
+   "inside_factor_2": 0,
+   "rms_ln_ratio": 0.933087,
+   "median_abs_ln_ratio": 0.924732,
+   "worst_ratio": 2.85572
+  },
+  "relative": {
+   "rows": 3,
+   "measured_rows": 3,
+   "missing": 0,
+   "invalid": 0,
+   "flagged_low_clock": 2,
+   "inside_factor_2": 3,
+   "rms_ln_ratio": 0.255762,
+   "median_abs_ln_ratio": 0.137687,
+   "worst_ratio": 1.51094
+  }
+ },
+ "pass_md_status": "UNSET: no verdict printed",
+ "all_runs_full_clock": false
+}
