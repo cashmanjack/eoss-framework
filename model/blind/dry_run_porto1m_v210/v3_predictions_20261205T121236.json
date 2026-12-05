@@ -1,0 +1,42 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v210",
+ "ts": "20261205T121236",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "N": 1000000,
+ "ks": [
+  50
+ ],
+ "sm": 142,
+ "model": "model v3 (model/FROZEN.md), RTNN kNN mode search time: PRIMARY RTNN row",
+ "frozen_v3_files_checked": 7,
+ "rtnn_build": {
+  "binary_sha12": "cec68e1adb05",
+  "device_sources": {
+   "geometry.cu": "03718964943d",
+   "camera.cu": "2c7ab0e43d15"
+  }
+ },
+ "rule_sha12": "44d713046ae1",
+ "repo_head": "1307174",
+ "tool_sha12": "48373ab9bafc",
+ "pred": {
+  "50": {
+   "radius": 0.00527149,
+   "ms": 873.889,
+   "thr_ms": 873.149,
+   "chain_ms": 2.21283,
+   "buf_ms": 0.74,
+   "counts": {
+    "rows": 1000000,
+    "nodes_in_tree": 16018,
+    "primsum": 1000000,
+    "n_mean": 481.619,
+    "l_mean": 4913.53,
+    "q_mean": 30692.7,
+    "nl_max": 18379
+   }
+  }
+ }
+}
