@@ -5,6 +5,7 @@
     fixedreg   fixed with the register heap any hit program (F138, knn_anyhit_reg.diff)
     fixedgu, fixedreggu   fixedg / fixedregg with rays built on the GPU and no host to device copy above 64 KB inside a round (the same change as ours)
     fixedgub, fixedreggub   fixedgu / fixedreggu with the tree buffers made once (one temporary buffer, one tree buffer per round, kept across searches)
+    fixedn, fixedregn  fixed / fixedreg without the 15 round cap: run until every query finishes (blind row R2, RULE.md revision 2.13)
     fixedg, fixedregg   fixed / fixedreg with our host changes (pack.cu): per round one status word per active query is downloaded, the final lists once. Device program unchanged."""
 import os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,7 +126,7 @@ def hostb(h):
 
 
 def make(dest, variant):
-    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu', 'fixedgub', 'fixedreggub')
+    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu', 'fixedgub', 'fixedreggub', 'fixedn', 'fixedregn')
     os.makedirs(dest, exist_ok=True)
     for f in ('knn_device.cu', 'knn_host.cu'): shutil.copy(os.path.join(SRC, f), dest)
     shutil.copy(os.path.join(HERE, 'aabb.cu'), dest)
@@ -140,6 +141,10 @@ def make(dest, variant):
     if variant.startswith('fixed'):
         sub(d, '    params.counts[idx] = count;\n', '    if (count == (unsigned int)params.K && __uint_as_float(heap[params.two_K - 1]) > ray.w * ray.w) count = params.K - 1;   // stop rule\n    params.counts[idx] = count;\n')
         e2e(h)
+    if variant.endswith('n') and variant.startswith('fixed'):
+        sub(h, 'while (!active_indices.empty() && round < 15) {\n', 'while (!active_indices.empty()) {\n        if (!std::isfinite(current_radius)) { std::cerr << "radius is not finite\\n"; return 2; }\n')
+        sub(h, 'if (!more || round == 15) memcpy', 'if (!more) memcpy')
+        sub(h, '#include <iostream>', '#include <cmath>\n#include <iostream>')
     extra = []
     if variant.endswith(('g', 'gu', 'gub')):
         hostg(h); hostu(h) if variant.endswith(('gu', 'gub')) else None; hostb(h) if variant.endswith('gub') else None; shutil.copy(os.path.join(HERE, 'pack.cu'), dest); extra = ['pack.cu']

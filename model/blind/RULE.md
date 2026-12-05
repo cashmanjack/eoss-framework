@@ -285,3 +285,10 @@ Asked for by Jack, 2026-12-05. No blind data has been seen. The text above is ke
 2. Nothing else of R2 changes: constant 3.57, K 16, start radius r0, queries = points, ncu sum over all `optixLaunch` kernels, medians of 3.
 3. The measure step and `r2check` report, per build, the rounds used and the GPU launch time of the rounds after the 15th (median over the runs).
 4. The 2.12 text above (calibration build without termination against the stub) is confirmed.
+
+Tool hashes after the code of revision 2.13 and the move of the private BVH dumps from home to local scratch (outside git; `BLIND_DUMPS` overrides the location; calibration files record only the dump directory's name; a tool change, not a rule change):
+
+```
+4375b22de879  model/blind_tools/blind_primary.py
+7261feb36c00  ttu/bench/Knn_3/make.py
+```
