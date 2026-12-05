@@ -8,3 +8,10 @@ __global__ void pack_lists(const unsigned *counts, const unsigned *heap, const i
     status[i] = done ? 1u : 0u;
     if (done || keep_all) { const unsigned *o = heap + (size_t)i * two_k; unsigned *d = res + (size_t)active[i] * two_k; for (int w = 0; w < two_k; ++w) d[w] = o[w]; }
 }
+
+// rays of a round, built on the GPU from the queries and the active ids (the same bytes the host loop wrote: query xyz, current radius)
+__global__ void gather_rays(const float4 *queries, const int *active, float4 *rays, float radius, int na)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < na) { const float4 q = queries[active[i]]; rays[i] = make_float4(q.x, q.y, q.z, radius); }
+}

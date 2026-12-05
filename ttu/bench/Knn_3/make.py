@@ -3,6 +3,7 @@
     written    asis plus the three fixes it needs to run (context before OptiX, hitT 0, GAS kept alive); heaps NOT reset, as the driver was written; dumps each round's heaps (KNNHEAP=prefix)
     fixed      the three fixes, heaps reset every round, stop only when 16 were offered AND the 16th distance is within the radius, whole search timing (E2E=reps, LISTS=file)
     fixedreg   fixed with the register heap any hit program (F138, knn_anyhit_reg.diff)
+    fixedgu, fixedreggu   fixedg / fixedregg with rays built on the GPU and no host to device copy above 64 KB inside a round (the same change as ours)
     fixedg, fixedregg   fixed / fixedreg with our host changes (pack.cu): per round one status word per active query is downloaded, the final lists once. Device program unchanged."""
 import os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,8 +85,30 @@ def hostg(h):
     printf("E2E rep''')
 
 
+def hostu(h):
+    """On top of hostg(): the change ours got for the per round copy cost. Queries copied once per search, rays gathered on the GPU, active ids copied in 64 KB pieces."""
+    sub(h, 'int main(int argc, char** argv) {', '''__global__ void gather_rays(const float4*, const int*, float4*, float, int);
+static void copy64(void* dst, const void* src, size_t bytes, cudaStream_t s) {
+    for (size_t o = 0; o < bytes; o += 65536) CUDA_CHECK(cudaMemcpyAsync((char*)dst + o, (const char*)src + o, bytes - o < 65536 ? bytes - o : 65536, cudaMemcpyHostToDevice, s));
+}
+
+int main(int argc, char** argv) {''')
+    sub(h, '    std::vector<unsigned> res((size_t)num_queries * two_K), stat(num_queries);\n', '    std::vector<unsigned> res((size_t)num_queries * two_K), stat(num_queries);\n    float4* d_q; CUDA_CHECK(cudaMalloc(&d_q, (size_t)num_queries * 16));\n')
+    sub(h, '    active_indices.resize(num_queries);\n', '    active_indices.resize(num_queries);\n    copy64(d_q, queries.data(), (size_t)num_queries * 16, stream);\n')
+    sub(h, '''        std::vector<float4> h_rays(num_active);
+        for (int i = 0; i < num_active; i++) {
+            int qi = active_indices[i];
+            h_rays[i] = {queries[qi].x, queries[qi].y, queries[qi].z, current_radius};
+        }
+        CUDA_CHECK(cudaMemcpyAsync(d_rays, h_rays.data(), num_active * sizeof(float4), cudaMemcpyHostToDevice, stream));
+''', '''        copy64(d_act, active_indices.data(), (size_t)num_active * 4, stream);
+        gather_rays<<<(num_active + 255) / 256, 256, 0, stream>>>(d_q, d_act, d_rays, current_radius, num_active); CUDA_CHECK(cudaGetLastError());
+''')
+    sub(h, '        CUDA_CHECK(cudaMemcpyAsync(d_act, active_indices.data(), (size_t)num_active * 4, cudaMemcpyHostToDevice, stream));\n', '')
+
+
 def make(dest, variant):
-    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg')
+    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu')
     os.makedirs(dest, exist_ok=True)
     for f in ('knn_device.cu', 'knn_host.cu'): shutil.copy(os.path.join(SRC, f), dest)
     shutil.copy(os.path.join(HERE, 'aabb.cu'), dest)
@@ -101,8 +124,8 @@ def make(dest, variant):
         sub(d, '    params.counts[idx] = count;\n', '    if (count == (unsigned int)params.K && __uint_as_float(heap[params.two_K - 1]) > ray.w * ray.w) count = params.K - 1;   // stop rule\n    params.counts[idx] = count;\n')
         e2e(h)
     extra = []
-    if variant in ('fixedg', 'fixedregg'):
-        hostg(h); shutil.copy(os.path.join(HERE, 'pack.cu'), dest); extra = ['pack.cu']
+    if variant.endswith(('g', 'gu')):
+        hostg(h); hostu(h) if variant.endswith('gu') else None; shutil.copy(os.path.join(HERE, 'pack.cu'), dest); extra = ['pack.cu']
     for inc in ('<cstdio>', '<cstring>'):
         if variant != 'asis' and '#include ' + inc not in open(h).read(): sub(h, '#include <iostream>', '#include %s\n#include <iostream>' % inc)
     env = dict(os.environ, PATH=os.path.expanduser('~/opt/cuda-12.8/bin') + ':' + os.environ['PATH'])

@@ -40,7 +40,7 @@ def prog(variant, n, extra, tolerate=False):
 def data():
     K1.SETS = SETS
     K1.data()
-    for v in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg'): M.make('%s/prog_%s' % (TOP, v), v)
+    for v in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu'): M.make('%s/prog_%s' % (TOP, v), v)
 
 
 # ---------------------------------------------------------------- CPU truth
@@ -273,6 +273,9 @@ def table(T):
 G = (('program', 'fixedg'), ('register heap program', 'fixedregg'))
 
 
+U = (('program', 'fixedgu'), ('register heap program', 'fixedreggu'))
+
+
 def report():
     T = json.load(open(sorted(glob.glob(RAW + '/e2e_2*.json'))[-1]))
     for n, res in T.items():
@@ -333,4 +336,4 @@ def bits():
 
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    {'data': data, 'time2': lambda: timing(G, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eg'), 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
+    {'data': data, 'time3': lambda: timing(U, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eu'), 'progs': lambda: [M.make('%s/prog_%s' % (TOP, v), v) for _, v in U], 'time2': lambda: timing(G, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eg'), 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
