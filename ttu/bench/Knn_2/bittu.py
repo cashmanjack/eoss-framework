@@ -33,7 +33,7 @@ for n, s in R.SETS.items():
         rep = '%s/bittu_%s_r%d_%s.txt' % (R.RAW, n, rd, O.stamp())
         # O.invoke looks for bittu.so under O.TOP
         j = O.invoke('%s/full_c%d_s1' % (R.TOP, s['cap']), 'bittu_%s_r%d' % (n, rd), ['--mode', 'real', '--stats-only', '--repeat', '1'] + R.hopts('full', s['cap']) + R.round_args(n, r, qf, blocks), tolerate=True, inject=rep)
-        if j['bad_ours_vs_cpu'] or j['unfinished']: sys.exit('STOP wrong result under BITTU %s %d' % (n, rd))
+        if j['bad_ours_vs_cpu'] or j['unfinished']: sys.exit('STOP result differs under BITTU %s %d' % (n, rd))
         rec = parse(rep)
         lanes = [len(v) for v in rec.values()]; mx = [max(v) for v in rec.values()]; tot = [sum(v) for v in rec.values()]; runs = [c for v in rec.values() for c in v if c]
         sessions = sum(lanes); kernel = round(j['mean_sessions'] * j['checked'])
