@@ -307,3 +307,9 @@ Tool hash after the code of revision 2.14:
 ```
 943aa5e3f288  model/blind_tools/blind_primary.py
 ```
+
+## Note, 2026-12-05 (triton; a note, not a revision: nothing changes): the Porto outlier in row R2
+
+Written before any blind dataset exists. Row R2 stays as in revision 2.13. On Porto 1M with queries = points the measured quantity is dominated by ONE outlier query: the search needs 21 rounds, and rounds 16 to 21
+are 379 of 440 ms (original) and 388 of 420 ms (register heap) of the launch sum (F580), giving R2 1.05 against the predicted 3.57. F640 (tethys) found one query there that is offered about all 1,000,000 points.
+A dataset with such a point can be expected to miss R2 for this reason. The row's queries are not changed: choosing them after seeing this would be tuning.
