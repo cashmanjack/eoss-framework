@@ -53,7 +53,6 @@ Control, data layout: points written in the tree's record order (so OptiX reads 
 - That the instructions are what make its chain slower. This is an association: one warp takes about 3.6 times the instructions and 1.8 times the cycles (Gowalla heavy warp: about 1,700 against 3,100 cycles per session of the longest lane). Our CPI is high because of the fixed stall counts, and shortening our stalls earlier gained only 8 to 9 percent (F546).
 - The size at which the Porto ratio would reach 1, if any: it stays at 1.67 at 8 times the queries.
 - The sweep repeats the same queries, which favors cache reuse. One radius per input, one GPU.
-- The triton Nsight Compute runs asked for were not done: this session is on tethys only.
 
 ## Predictions scored
 Held: G1, G3, G4, G5, G7, G8, T2, T3, U1, U3, U4, W1, W2. Missed: G2 (candidates are about equal, not 5 times), G6 (L2 ratio 1.11 and 1.03), T1 on Porto (58 and 65 percent), T4 for ours on Porto (1.6), U2 (Porto levels off at 1.67).
