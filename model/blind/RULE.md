@@ -301,3 +301,9 @@ rounds 1 to 4 of 20 were lost: the measured sum was 60.1 instead of 73.2 ms, and
 1. The parser reads any radius number. The rule already says "sum over all rounds".
 2. A run whose parsed rounds are not exactly 1 to n, n the number of rounds the program itself reports, is refused.
 3. No constant, form, seed or scoring change. The dry run files written before this revision stay as they are and their TrueKNN Porto row is wrong.
+
+Tool hash after the code of revision 2.14:
+
+```
+943aa5e3f288  model/blind_tools/blind_primary.py
+```
