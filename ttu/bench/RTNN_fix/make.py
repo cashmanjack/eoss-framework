@@ -22,9 +22,9 @@ CHECK = r'''    if (getenv("RTNN_CHECK")) {
           nq++; cnt += n; full += n == state.knn; const unsigned long long kq = key(Q); hc += mix(kq ^ n); if (n < state.knn) hs += mix(kq ^ set);
         }
       }
-      printf("CHECK queries %llu neighbours %llu full %llu outside %llu counthash %llu sethash %llu\n", nq, cnt, full, bad, hc, hs);
+      printf("CHECK queries %llu neighbours %llu full %llu outside %llu counthash %llu sethash %llu\n", nq, cnt, full, bad, hc, hs); fflush(stdout);
     }
-    if(state.sanCheck) sanityCheck(state);'''
+    if(state.sanCheck && !getenv("RTNN_CHECK")) sanityCheck(state);   // check runs pass -c 1 only so that the host copies of the queries exist'''
 
 ONCE = '''      // both output buffers allocated at the first search and reused: device at the largest batch, pinned host as one block holding every batch
       static unsigned int *d_once = nullptr, *h_once = nullptr; static size_t h_off = 0;
