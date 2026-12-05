@@ -125,6 +125,25 @@ int main(int argc, char **argv)
     { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }   // the kernel advances the record pointer in 32 bits: keep the GAS inside one 4 GB window
       for (auto h_ : held) cudaFree((void *)h_); }
     OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); CK(cudaFree((void *)tmp));
+    if (const char *lk = getenv("RTNN_LEAF_KEEP")) {   // Leaf slot cost (2026-12-04): only a fraction of the leaf slot boxes stays in reach; the others move to the far grid cell of their node. Both OptiX and the rehosted kernel traverse this tree. Off unless set.
+        const double keep = atof(lk);
+        std::vector<unsigned char> b(bs.outputSizeInBytes); CK(cudaMemcpy(b.data(), (void *)gas, b.size(), cudaMemcpyDeviceToHost));
+        unsigned long long root_off0 = 0; unsigned nn = 0; memcpy(&root_off0, &b[0x20], 8); memcpy(&nn, &b[0x58], 4);
+        std::vector<unsigned long long> todo{root_off0}; size_t nleaf = 0, kept = 0; double acc = 0.0;
+        for (size_t i = 0; i < todo.size(); ++i) {
+            const unsigned long long o = todo[i]; if (o + 128 > b.size() || todo.size() > nn) { fprintf(stderr, "RTNN_LEAF_KEEP: walk left the tree\n"); return 2; }
+            int rel; memcpy(&rel, &b[o + 0x1c], 4); int k = 0;
+            for (int sl = 0; sl < 12; ++sl) {
+                unsigned char *e = &b[o + 0x20 + 8 * sl];
+                if (e[4] == 0xff && e[5] == 0 && e[6] == 0 && e[7] == 0) continue;
+                if (e[7] == 0) todo.push_back(o + 128ll * (rel + k++));
+                else { ++nleaf; acc += keep; if (acc >= 1.0 - 1e-9) { acc -= 1.0; ++kept; } else memset(e, 0xff, 6); }
+            }
+        }
+        if (todo.size() != nn) { fprintf(stderr, "RTNN_LEAF_KEEP: %zu nodes walked, header %u\n", todo.size(), nn); return 2; }
+        CK(cudaMemcpy((void *)gas, b.data(), b.size(), cudaMemcpyHostToDevice));
+        fprintf(stderr, "RTNN_LEAF_KEEP %g: %u nodes, %zu of %zu leaf slots kept\n", keep, nn, kept, nleaf);
+    }
     OptixModuleCompileOptions mo{}; OptixPipelineCompileOptions po{};
     po.traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_SINGLE_GAS; po.numPayloadValues = 1; po.numAttributeValues = 2; po.pipelineLaunchParamsVariableName = "params";
     po.usesPrimitiveTypeFlags = OPTIX_PRIMITIVE_TYPE_FLAGS_CUSTOM;
