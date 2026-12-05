@@ -4,6 +4,7 @@
     blind_primary.py predict   NAME --data D [same]            (CPU only; needs the committed and pushed calibration file)
     blind_primary.py measure   NAME --data D [same]            (full runs; needs committed and pushed calibration AND prediction files)
     blind_primary.py score     NAME [--dry-run]                (CPU only)
+    blind_primary.py r2check   NAME --data D [--queries Q] [--r0 R]   (R2's measurement alone on a known input; prints and writes nothing in model/blind)
   common options: --gpu 1  --sm N  --no-push  --no-commit  --dry-run  and build paths (RTNN defaults: the clean builds of RULE.md revision 2.7; the others are the builds of the 2026-11-24 baselines).
 
 Every step writes a file that is never overwritten, commits it and pushes it before the next step may run (guards below). The only GPU runs before the predictions are the
@@ -17,19 +18,20 @@ import model_v1_rtnn as m1                       # frozen
 HOME = os.path.expanduser('~'); TP = HOME + '/thirdparty'
 CBREF = 1.0110154; CLK = bc.CLK                  # FROZEN.md
 SEEDS = dict(rtnn_sample=11, tk_sample=21, ark_queries=7, radius=5)   # RULE.md
-LTK, LAR, FLOAT_FACTOR, PIN_MS_PER_MB, REG_SPEEDUP = 5800., 21000., 0.09, 0.33, 4.02   # FROZEN.md
+LTK, LAR, FLOAT_FACTOR, PIN_MS_PER_MB, REG_SPEEDUP = 5800., 21000., 0.09, 0.33, 3.57   # FROZEN.md, except REG_SPEEDUP: RULE.md revision 2.9 (F565, exact builds; was 4.02)
 # R3 (RTNN unsorted over sorted launch time), FROZEN.md: F123 reuse feature share model parameters (notes/q11/reuse_feature.json share_k1), reference scale KK
 # (82 / (total of notes/q5/reuse/reuse_1e5_random.txt / (142 x 2 x 39 x 32))), refit [c0, cq, m] of F127 (nodes variant, fit on the 100,000 point configurations, notes/q12/rtnn_refit.txt)
 REUSE_PAR = [0.9217759653897342, 1.2142384778735833, 474.7808440960617, 2.096519299286437, 1.0]; REUSE_KK = 7.4551018979027885; REORD_FIT = [114.09, 5.52, 1.43]
 RP = TP + '/blind/rp'; DUMPS = TP + '/blind/dumps'
 
 def args():
-    ap = argparse.ArgumentParser(); ap.add_argument('step', choices=['calibrate', 'predict', 'measure', 'score']); ap.add_argument('name')
+    ap = argparse.ArgumentParser(); ap.add_argument('step', choices=['calibrate', 'predict', 'measure', 'score', 'r2check']); ap.add_argument('name')
     ap.add_argument('--data'); ap.add_argument('--mappings', default='rtnn,trueknn,arkade'); ap.add_argument('--ks', default='50'); ap.add_argument('--tk-k', type=int, default=16)
     ap.add_argument('--gpu', default='1'); ap.add_argument('--sm', default=None); ap.add_argument('--dry-run', action='store_true'); ap.add_argument('--no-push', action='store_true'); ap.add_argument('--no-commit', action='store_true')
     ap.add_argument('--rtnn', action='append', default=[], help='K=real build'); ap.add_argument('--rtnn-stub', action='append', default=[], help='K=stub build')
     ap.add_argument('--tk-bin', default=TP + '/div1/tk/ark/b/sample03-trueknn'); ap.add_argument('--ark-probe', default=TP + '/blind/ark_probe/sample01-knn')
-    ap.add_argument('--ark-ref', default=TP + '/base_data/ark2e5.txt'); ap.add_argument('--knn-orig', default=TP + '/blind/knn_orig'); ap.add_argument('--knn-reg', default=TP + '/blind/knn_reg')
+    ap.add_argument('--ark-ref', default=TP + '/base_data/ark2e5.txt'); ap.add_argument('--queries'); ap.add_argument('--r0', type=float)   # r2check only
+
     a = ap.parse_args()
     if not a.rtnn: a.rtnn = ['50=' + bc.clean_rtnn(50)]
     if not a.rtnn_stub: a.rtnn_stub = ['50=' + bc.clean_rtnn(50, stub=True)]
@@ -40,7 +42,7 @@ LABEL = 'DRY RUN' if A.dry_run else 'BLIND'
 OUT = os.path.join(bc.REPO, 'model', 'blind', ('dry_run_' if A.dry_run else '') + A.name)
 KS = [int(k) for k in A.ks.split(',')]; MAPS = [m for m in A.mappings.split(',') if m]
 RT = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn}; RTS = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn_stub}
-RTNN_BUILDS = {'%s K %d' % (kind, K): bc.require_clean(p) for kind, d in (('real', RT), ('stub', RTS)) for K, p in d.items()} if A.step != 'score' else {}
+RTNN_BUILDS = {'%s K %d' % (kind, K): bc.require_clean(p) for kind, d in (('real', RT), ('stub', RTS)) for K, p in d.items()} if A.step not in ('score', 'r2check') else {}
 TS = time.strftime('%Y%m%dT%H%M%S'); SCR = '/dev/shm/blind_%s_%d' % (A.name, os.getpid())
 
 # ---------------------------------------------------------------- data and replay (CPU)
@@ -338,15 +340,37 @@ def ncu_launch_ns(txt):
     for rec in csv.reader(io.StringIO(txt)):
         if len(rec) > 5 and rec[-1].replace(',', '').replace('.', '').isdigit() and 'gpu__time_duration' in ''.join(rec): tot += float(rec[-1].replace(',', '')); n += 1
     return dict(launch_sum_ms=tot / 1e6 if n else None, launches=n)
-def meas_knn(pts, N, pred):
-    cal = json.load(open(latest('calibration_'))); r0 = cal['trueknn']['r0'] if 'trueknn' in cal else r0_rule(cKDTree(pts[:, :3]), pts[:, :3]); out = {}
-    for name, d in (('original', A.knn_orig), ('register_heap', A.knn_reg)):
+def knn_builds():
+    """The exact builds of RULE.md revision 2.9 (ttu/bench/Knn_3/make.py, variants fixed and fixedreg), built fresh from ~/knn for this process and removed at exit."""
+    import importlib.util, shutil, hashlib
+    mk = os.path.join(bc.REPO, 'ttu', 'bench', 'Knn_3', 'make.py'); sp = importlib.util.spec_from_file_location('knnmake', mk); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+    out = {}; info = dict(make_sha12=bc.sha12(mk))
+    for name, v in (('original', 'fixed'), ('register_heap', 'fixedreg')):
+        d = '%s_knn_%s' % (SCR, v); atexit.register(shutil.rmtree, d, True); out[name] = M.make(d, v)
+        info[name] = dict(variant=v, host_sha12=bc.sha12(d + '/knn_host'), ptx_sha12=bc.sha12(d + '/knn.ptx'))
+    return out, info
+def meas_knn_runs(data, queries, r0):
+    dirs, info = knn_builds(); out = dict(builds=info, r0=r0)
+    os.makedirs(HOME + '/ncutmp', exist_ok=True)
+    for name, d in dirs.items():
         runs = []
         for i in range(3):
-            x = run_m(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', A.data, A.data, '16', repr(r0)],
+            x = run_m(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', data, queries, '16', repr(r0)],
                     d, {'TMPDIR': HOME + '/ncutmp'}, 1800); txt = strip(x); x.update(ncu_launch_ns(txt)); runs.append(x)
         out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if bc.used(x)]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
     return out
+def meas_knn(pts, N, pred):
+    cal = json.load(open(latest('calibration_'))); r0 = cal['trueknn']['r0'] if 'trueknn' in cal else r0_rule(cKDTree(pts[:, :3]), pts[:, :3])
+    data = os.path.abspath(A.data); return meas_knn_runs(data, data, r0)
+def do_r2check():
+    need_data(); warm_ready(); data = os.path.abspath(A.data); q = os.path.abspath(A.queries or A.data)
+    if A.r0 is None: pts = load(data); r0 = r0_rule(cKDTree(pts[:, :3]), pts[:, :3])
+    else: r0 = A.r0
+    m = meas_knn_runs(data, q, r0)
+    for name in ('original', 'register_heap'):
+        print(name, 'median launch sum ms', m[name]['median_ms'], '| runs', [x['launch_sum_ms'] for x in m[name]['runs']], '| launches', [x['launches'] for x in m[name]['runs']], '| rc', [x['rc'] for x in m[name]['runs']], '| full clock', m[name]['full_clock'])
+    o, g = m['original']['median_ms'], m['register_heap']['median_ms']
+    print('R2 measured', six(o / g) if o and g else None, '| predicted constant', REG_SPEEDUP, '| r0', r0, '| data', os.path.basename(data), bc.sha12(data), '| queries', os.path.basename(q), bc.sha12(q))
 def do_measure():
     need_data(); bc.verify_frozen(); cf = latest('calibration_'); pf = latest('primary_predictions_')
     if not cf or not pf: raise SystemExit('calibration and primary predictions are needed first')
@@ -417,4 +441,4 @@ def _clock_flags(M):
             for v in x: walk(v)
     walk(M); return f or [False]
 
-{'calibrate': do_calibrate, 'predict': do_predict, 'measure': do_measure, 'score': do_score}[A.step]()
+{'calibrate': do_calibrate, 'predict': do_predict, 'measure': do_measure, 'score': do_score, 'r2check': do_r2check}[A.step]()

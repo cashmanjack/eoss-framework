@@ -1,4 +1,5 @@
 // --e2e: the whole growing radius kNN search with the rehosted kernel in one process, as a program would run it (included by rtnn_host.cu).
+// (2026-12-05, later) the register image is built by a GPU kernel and nothing above 64 KB is copied to the device inside a round (see copy64).
 // Per round: boxes on the GPU, a GAS build, one 1 ray OptiX launch to read the instance node address, the point table in the tree's record order (a GPU kernel),
 // the register image, one ttu_one launch (the same kernel and traversal group as every other run), a GPU kernel that applies the stop rule and keeps finished lists
 // on the GPU, a download of one status word per active query, next round with 2r. The final lists (32 words per query) are downloaded once, after the last round.
@@ -36,6 +37,23 @@ __global__ void e2e_pack(const unsigned *out, const int *active, unsigned *statu
     if (done || keep_all) { unsigned *d = res + (size_t)active[i] * 32; for (int w = 0; w < 32; ++w) d[w] = o[3 + w]; }
 }
 
+// the per lane register image (the 12 words the CPU loop used to write): 10 constant words of the round, words 0 to 2 replaced by the lane's query (z, x, y)
+struct E2eSel { unsigned w[10]; };
+__global__ void e2e_image(const float4 *q, const int *act, E2eSel sel, unsigned *lanes, int na, int total)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= total) return;
+    const float4 p = q[act[i % na]]; unsigned *L = lanes + (size_t)i * 12;
+    for (int s = 3; s < 10; ++s) L[s] = sel.w[s];
+    L[0] = __float_as_uint(p.z); L[1] = __float_as_uint(p.x); L[2] = __float_as_uint(p.y); L[10] = 0; L[11] = 0;
+}
+
+// Host to device copy in pieces of at most 64 KB. On triton (driver 580.196.11) the first larger copy after a tree build waited about 0.9 ms, whatever its size (2026-12-05).
+static void copy64(void *dst, const void *src, size_t bytes)
+{
+    for (size_t o = 0; o < bytes; o += 65536) CK(cudaMemcpy((char *)dst + o, (const char *)src + o, std::min<size_t>(65536, bytes - o), cudaMemcpyHostToDevice));
+}
+
 enum { PH_BUILD, PH_CAPTURE, PH_TABLE, PH_PREP, PH_LAUNCH, PH_DOWN, PH_HOST, PH_N };
 static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_table", "prep_upload", "search_launch", "download", "host"};
 
@@ -56,6 +74,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
     int *dact; unsigned *dstat, *dres, *dbad;
     CK(cudaMalloc((void **)&dact, (size_t)nq * 4)); CK(cudaMalloc((void **)&dstat, (size_t)nq * 4)); CK(cudaMalloc((void **)&dres, (size_t)nq * 128)); CK(cudaMalloc((void **)&dbad, 4));
     std::vector<unsigned> cin((size_t)N + maxT * 12), stat(nq), res((size_t)nq * 32);
+    float4 *dqs; CK(cudaMalloc((void **)&dqs, (size_t)nq * 16));
     std::vector<float4> q1(1, make_float4(10.f, 10.f, 10.f, 0.f)); std::vector<int> active, next;   // the address ray starts outside the data: it is offered nothing
     const unsigned start_flags = 0x2484000u;
     FILE *jf = fopen(json, "w"); fprintf(jf, "{\n \"e2e_reps\": %d, \"dry\": %d, \"first\": %d, \"pts\": %d, \"queries\": %d, \"r0\": %.9g,\n \"reps\": [", reps, (int)dry, (int)first, npts, nq, r0);
@@ -67,6 +86,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         auto lap = [&](int k) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; };
         active.resize(nq); for (int i = 0; i < nq; ++i) active[i] = i;
         CK(cudaMemset(dres, 0xff, (size_t)nq * 128));   // no list survives from the search before
+        copy64(dqs, Q.data(), (size_t)nq * 16); lap(PH_PREP);   // the queries, once per search
         float r = r0; int rd = 0;
         while (!active.empty() && rd < ((dry || first) ? (dry ? 2 : 1) : 15)) {
             ++rd; const int na = (int)active.size(); const unsigned blocks = (na + LANES - 1) / LANES, TOTAL = blocks * LANES;
@@ -114,14 +134,22 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             static const int PL[10] = {12, 82, 83, 3, 33, 44, 45, 59, 60, 61};
             unsigned R[N] = {0}; lane_image(R, Q[active[0]], A, root, start_flags, words, dir_x);
             R[90] = 0; R[6] = (unsigned)(unsigned long long)dT - 2u * (unsigned)recbase; R[7] = (unsigned)((unsigned long long)dT >> 32); R[8] = fbits(FLT_MAX);
-            memcpy(cin.data(), R, N * 4);
-            for (unsigned i = 0; i < TOTAL; ++i) {
-                const float4 q = Q[active[i % na]]; unsigned *L = &cin[(size_t)N + (size_t)i * 12];
-                for (int s = 0; s < 10; ++s) L[s] = R[PL[s]];
-                L[0] = fbits(q.z); L[1] = fbits(q.x); L[2] = fbits(q.y); L[10] = 0; L[11] = 0;
+            E2eSel sel; for (int s = 0; s < 10; ++s) sel.w[s] = R[PL[s]];
+            copy64(din, R, N * 4);
+            copy64(dact, active.data(), (size_t)na * 4);
+            e2e_image<<<(TOTAL + 255) / 256, 256>>>(dqs, dact, sel, din + N, na, (int)TOTAL); CK(cudaGetLastError());
+            if (dry || first) {   // untimed runs only: the GPU image against the CPU loop, byte for byte
+                memcpy(cin.data(), R, N * 4);
+                for (unsigned i = 0; i < TOTAL; ++i) {
+                    const float4 q = Q[active[i % na]]; unsigned *L = &cin[(size_t)N + (size_t)i * 12];
+                    for (int s = 0; s < 10; ++s) L[s] = R[PL[s]];
+                    L[0] = fbits(q.z); L[1] = fbits(q.x); L[2] = fbits(q.y); L[10] = 0; L[11] = 0;
+                }
+                std::vector<unsigned> got((size_t)N + (size_t)TOTAL * 12);
+                CK(cudaMemcpy(got.data(), din, got.size() * 4, cudaMemcpyDeviceToHost));
+                if (memcmp(got.data(), cin.data(), got.size() * 4)) { fprintf(stderr, "GPU register image differs from the CPU image in round %d\n", rd); return 2; }
+                printf("e2e image check round %d: %u lanes equal\n", rd, TOTAL);
             }
-            CK(cudaMemcpy(din, cin.data(), ((size_t)N + (size_t)TOTAL * 12) * 4, cudaMemcpyHostToDevice));
-            CK(cudaMemcpy(dact, active.data(), (size_t)na * 4, cudaMemcpyHostToDevice));
             CK(cudaMemset(dout, 0x77, (size_t)TOTAL * OW * 4)); CK(cudaDeviceSynchronize());
             if (((unsigned long long)dout & 0xffffffffull) + (size_t)TOTAL * N * 4 >= 0x100000000ull) { fprintf(stderr, "out buffer straddles a 4 GB boundary\n"); return 2; }
             lap(PH_PREP);
