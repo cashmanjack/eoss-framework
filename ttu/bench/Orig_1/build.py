@@ -1,9 +1,9 @@
 """The original TrueKNN (vani-nag/OWLRayTracing d50b109, samples/s01-trueknn), cloned to SRC (third party, not kept in git).
-Builds in a NEW directory /dev/shm/tkorig_build: orig = build fixes + observer; fix = the same + the stop rule fix.
+Builds in a NEW directory /var/tmp/cashman3_tk/tkorig_build: orig = build fixes + observer; fix = the same + the stop rule fix.
 Observer: after the program's own timer, if NBOUT is set, write the final neighbor buffer to that new file.
 Build fixes (3 lines of the OWL library, 2026-11-17): no ::saturate in CUDA 12.8, optixModuleCreateFromPTX renamed, PTX scrubber also matches ",_optix_"."""
 import os, shutil, subprocess
-SRC = '/dev/shm/tkorig_20261205/src'; D = '/dev/shm/tkorig_build'; HOME = os.path.expanduser('~')
+SRC = '/var/tmp/cashman3_tk/tkorig_20261205/src'; D = '/var/tmp/cashman3_tk/tkorig_build'; HOME = os.path.expanduser('~')
 assert subprocess.run(['git', '-C', SRC, 'status', '--porcelain'], capture_output=True, text=True, check=True).stdout == ''
 assert subprocess.run(['git', '-C', SRC, 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True, check=True).stdout.startswith('d50b109')
 

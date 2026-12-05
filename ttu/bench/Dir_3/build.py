@@ -1,10 +1,10 @@
-"""Four builds of our TrueKNN port (third party, /dev/shm/tkdir, built there by ttu/bench/Dir_2/build.sh), ray +x, in /dev/shm/tkfix:
+"""Four builds of our TrueKNN port (third party, /var/tmp/cashman3_tk/tkdir, built there by ttu/bench/Dir_2/build.sh), ray +x, in /var/tmp/cashman3_tk/tkfix:
 probe_orig, probe_fix (port as is, clock probes in), clean_orig, clean_fix (probes compiled out, for timing).
 Fix = one statement after the trace: the query stays active until its Kth distance is within the round's radius.
 Host additions (all builds share one host source): TK_STOP = file for the round each query stopped in; TK_REP = n repeats the whole search n times in one
 process and times each (build, frame buffer reset, launches, total), with no probe copies or prints. Third party code is edited only in /dev/shm."""
 import os, shutil, subprocess
-SRC = '/dev/shm/tkdir'; D = '/dev/shm/tkfix'; HOME = os.path.expanduser('~')
+SRC = '/var/tmp/cashman3_tk/tkdir'; D = '/var/tmp/cashman3_tk/tkfix'; HOME = os.path.expanduser('~')
 
 
 def sub(s, old, new):
