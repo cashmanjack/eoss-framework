@@ -1,4 +1,4 @@
-"""rounds.py build | run. Task 2: the original with the fix, per round. Two extra builds from /dev/shm/tkorig_build/fix:
+"""rounds.py build | run. Task 2: the original with the fix, per round. Two extra builds from /var/tmp/cashman3_tk/tkorig_build/fix:
 lt = a timer around the launch alone (printed per round); pc = after each round the host reads the whole buffer and prints active queries and the intersection
 program calls of the queries that were active (counter already in the program's buffer). pc perturbs timing (managed memory): only its counts are used."""
 import json, os, re, shutil, subprocess, sys, time

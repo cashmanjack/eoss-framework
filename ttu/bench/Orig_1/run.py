@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE + '/.
 import importlib.util
 sp = importlib.util.spec_from_file_location('dir3', HERE + '/../Dir_3/run.py'); R = importlib.util.module_from_spec(sp); sp.loader.exec_module(R)
 B = R.B
-D = '/dev/shm/tkorig_build'; OUT = os.path.expanduser('~/eoss/notes/tethys/trueknn_orig'); TS = time.strftime('%Y%m%dT%H%M%S')
+D = '/var/tmp/cashman3_tk/tkorig_build'; OUT = os.path.expanduser('~/eoss/notes/tethys/trueknn_orig'); TS = time.strftime('%Y%m%dT%H%M%S')
 
 
 def one(build, tag, path, n, r0, k, dump=True):

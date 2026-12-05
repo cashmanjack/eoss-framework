@@ -1,8 +1,8 @@
 #!/bin/bash
-# Four copies of the TrueKNN port (+observer dump) differing only in the ray direction: /dev/shm/tkdir/bin/tk_d{0,1,2,3} = +x, +y, +z (the port's own), random.
+# Four copies of the TrueKNN port (+observer dump) differing only in the ray direction: /var/tmp/cashman3_tk/tkdir/bin/tk_d{0,1,2,3} = +x, +y, +z (the port's own), random.
 set -euo pipefail
 set +u; source ~/cuda128.sh; set -u
-D=/dev/shm/tkdir; S=$D/src/s03-trueknn
+D=/var/tmp/cashman3_tk/tkdir; S=$D/src/s03-trueknn
 mkdir -p $D/build $D/bin
 for i in 0 1 2 3; do
   (echo "#define TKDIR $i"; cat $S/deviceCode.cu.in) > $S/deviceCode.cu

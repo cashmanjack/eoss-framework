@@ -5,7 +5,7 @@ from scipy.spatial import cKDTree
 ROOT = os.path.normpath(os.path.dirname(os.path.abspath(__file__)) + '/../../..'); sys.path.insert(0, ROOT + '/ttu/bench/Base_1')
 os.environ['BASE_GPU'] = '1'
 import base_common as B
-D = '/dev/shm/tkdir'; HERE = D; TS = time.strftime('%Y%m%dT%H%M%S')
+D = '/var/tmp/cashman3_tk/tkdir'; HERE = D; TS = time.strftime('%Y%m%dT%H%M%S')
 DT = np.dtype([('ind', '<i4'), ('dist', '<f4'), ('nn', '<i4'), ('pad', '<i4'), ('isect', '<i8')])
 DATA = dict(uni1m=('/dev/shm/priorfix/uni1m.csv', '0.001834'), porto1m=('/dev/shm/boxcost/porto1m.csv', '0.000009'))
 N = 1000000; TOL = 1e-6
