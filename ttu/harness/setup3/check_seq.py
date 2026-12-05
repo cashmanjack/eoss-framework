@@ -611,6 +611,10 @@ def check(path):
         ntr = 22 if meta.get('trace') else 0
         quad = bool(meta.get('quad'))
         QA, QD, QPR = (40, 42, 64, 66), (75, 79, 87, 107), (1, 2, 5, 6)   # --quad: address pair, data register (the primitive id of candidate k) and predicate of neighbour store k
+        W_ = meta.get('width', 4) if quad else 4   # --width (2026-12-05): 2 = the first two of these; 8 = these and four more pairs and data registers, with the same predicates again
+        assert W_ in (2, 4, 8)
+        if W_ == 2: QA, QD, QPR = QA[:2], QD[:2], QPR[:2]
+        if W_ == 8: QA, QD, QPR = QA + (144, 146, 148, 150), QD + (131, 135, 139, 143), QPR + QPR
         qs = [i for i in stgs if quad and fb(body[i], 24) in QA]
         if quad:   # L4q (2026-12-04, step 2 of results_occ.md): four neighbour stores per inner iteration instead of one
             regs4 = tuple(r for a in QA for r in (a, a + 1))
@@ -618,17 +622,22 @@ def check(path):
             from ttu.rehost import asm as AS
             same = lambda b, c: (W(b) & ((1 << 105) - 1)) == (W(c) & ((1 << 105) - 1))   # everything but the control word
             lo_w = [i for i in wr if rd_(body[i]) in QA]; hi_w = [i for i in wr if rd_(body[i]) - 1 in QA]
-            ok('L4q quad: exactly four neighbour stores inside the inner loop, store k through address pair QA[k], data QD[k], predicated @QPR[k], offset 0',
-               meta['inline'] == 'full' and inr is not None and len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and [fb(body[i], 32) for i in qs] == list(QD)
+            ok('L4q quad: exactly width (4, 2 or 8) neighbour stores inside the inner loop, store k through address pair QA[k], data QD[k], predicated @QPR[k], offset 0',
+               meta['inline'] == 'full' and inr is not None and len(qs) == W_ and [fb(body[i], 24) for i in qs] == list(QA) and [fb(body[i], 32) for i in qs] == list(QD)
                and [pred(body[i]) for i in qs] == [(p, 0) for p in QPR] and all(((W(body[i]) >> 40) & 0xffffff) == 0 and inr[0] <= i < inr[1] for i in qs), (qs, [fb(body[i], 24) for i in qs]))
             ok('L4q quad: each address pair is written only by MOV low, R116 (inside the inner loop, before its store) and MOV high, R117 (before the loop)',
-               len(qs) == 4 and [fb(body[i], 24) for i in qs] == list(QA) and len(lo_w) == 4 and len(hi_w) == 4 and len(wr) == 8 and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
+               len(qs) == W_ and [fb(body[i], 24) for i in qs] == list(QA) and len(lo_w) == W_ and len(hi_w) == W_ and len(wr) == 2 * W_ and all(same(body[i], AS.mov(rd_(body[i]), 116)) and inr[0] <= i < qs[QA.index(rd_(body[i]))] for i in lo_w)
                and all(same(body[i], AS.mov(rd_(body[i]), 117)) and i < top for i in hi_w), (lo_w, hi_w, wr))
         ok('L4 stores: all through the out pointer R4 at slots 0..95, except the neighbour stores (one, [R116], predicated @P6, offset 0, in a full inline test; none through R116 in a quad build, see L4q) and, in a trace build only, 22 unpredicated stores [R18 + 4k] k < 22 inside the loop',
            all(fb(body[i], 24) in (4, 116, 18) + (QA if quad else ()) for i in stgs) and len(nb) == (1 if meta['inline'] == 'full' and not quad and not meta.get('knn') else 0) and all(pred(body[i]) == (6, 0) and (W(body[i]) >> 40) & 0xffffff == 0 for i in nb)
            and len(tr) == ntr and all(pred(body[i]) == (7, 0) and g + GL <= i < lb and ((W(body[i]) >> 40) & 0xffffff) == 4 * k for k, i in enumerate(tr))
            and all(((W(body[i]) >> 40) & 0xffffff) % 4 == 0 and ((W(body[i]) >> 40) & 0xffffff) < 4 * 96 for i in stgs if i not in nb and i not in tr), (len(stgs), len(nb), len(tr)))
         ldgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x981]
+        if quad and meta.get('width', 4) != 4:   # L5w (2026-12-05): exactly width point loads through R100 at offsets 16k, in table order, into their quads, predicated @P4, inside the inner loop
+            wl = [i for i in ldgs if fb(body[i], 24) == 100]; dst = ((72, 76, 84, 104) + (128, 132, 136, 140))[:meta['width']]
+            ok('L5w width: the point loads (offsets 16k into their quads, @P4, inner loop); no traversal unit instruction names any of these registers or the store addresses',
+               [((W(body[i]) >> 40) & 0xffffff, fb(body[i], 16), pred(body[i])) for i in wl] == [(16 * k, d, (4, 0)) for k, d in enumerate(dst)] and all(inr[0] <= i < inr[1] for i in wl)
+               and not any(((W(b) >> lo) & 0xff) in set(r + j for r in dst for j in range(4)) | set(range(144, 152)) for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), wl)
         k4 = bool(meta.get('knn4'))
         pl = [i for i in ldgs if fb(body[i], 24) in (96, 100)]
         ok('L5 loads: through the in pointer R92 or, in the inline test only, the record pointer R96 and the point pointer R100 (predicated @P4; a knn4 build: exactly four loads through R100, offsets 0 16 32 48 into R72 R76 R84 R104, predicated @P1 @P2 @P5 @P6, inside the inner loop)',
