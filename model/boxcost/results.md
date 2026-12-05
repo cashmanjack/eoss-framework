@@ -3,7 +3,7 @@ Predictions model/boxcost/predictions.md. Drivers ttu/bench/Boxcost_1 (run.py pa
 
 Trees: our OptiX build over point +- r reproduces RTNN's own trees on all six (same node count; node, leaf slot and primitive counts per query equal v3's to 4 digits).
 
-## A. Nodes alone (leaf boxes moved out of reach; one session per query; one SM, 32 warps; 8,192 queries; 16 warps agrees within about 10 percent except uniform K 5 and 128 Morton cases up to 13)
+## A. Nodes alone (leaf boxes moved out of reach; one session per query; one SM, 32 warps; 8,192 queries; 16 warps agrees within about 10 percent except uniform K 5 Morton order, 13)
 | tree | nodes per query | cycles per node, random order | Morton order |
 |---|---|---|---|
 | uniform K 5 | 18 | 6.6 | 5.5 |
@@ -29,7 +29,7 @@ All candidate work is included, so this is only an upper bound on what a box cos
 - Size of what was tested: A's node cost applied to RTNN's measured times (RTX 6000 Ada cells) is 23 to 28 percent of uniform K 5, 5 to 7 percent of uniform K 50, 0.2 to 2 percent elsewhere. v3's 5.5 (n + l) is 8 to 51 percent.
 
 ## Predictions
-- P1 (1 to 4 cycles per node, random order): MISSED on uniform (6.6, 4.8, 4.3); held on Porto.
+- P1 (1 to 4 cycles per node, random order): MISSED on uniform (6.6, 4.8, 4.3) and on Porto K 5 (4.23); held on Porto K 50 and 128 (2.8, 2.7).
 - P2 held: random over Morton on Porto 1.6, 2.0, 2.1.
 - P3 (spread under 2 times): MISSED, 2.5.
 - P4: held on uniform (9.8 to 13.2); Porto not run.
