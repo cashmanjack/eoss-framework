@@ -646,6 +646,7 @@ int main(int argc, char **argv)
         std::vector<unsigned char> b(bs.outputSizeInBytes); CK(cudaMemcpy(b.data(), (void *)gas, b.size(), cudaMemcpyDeviceToHost));
         unsigned long long root = 0; unsigned nn = 0; memcpy(&root, &b[0x20], 8); memcpy(&nn, &b[0x58], 4);
         std::vector<unsigned long long> q{root}; size_t nleaf = 0;
+        const double keep = getenv("LEAF_KEEP") ? atof(getenv("LEAF_KEEP")) : 0.0; double acc = 0.0;
         for (size_t i = 0; i < q.size(); ++i) {
             const unsigned long long o = q[i]; if (o + 128 > b.size() || q.size() > nn) { fprintf(stderr, "--leaf-far: walk left the tree\n"); bad_patch = true; return; }
             int rel; memcpy(&rel, &b[o + 0x1c], 4); int k = 0;
@@ -653,7 +654,7 @@ int main(int argc, char **argv)
                 unsigned char *e = &b[o + 0x20 + 8 * sl];
                 if (e[4] == 0xff && e[5] == 0 && e[6] == 0 && e[7] == 0) continue;
                 if (e[7] == 0) q.push_back(o + 128ll * (rel + k++));
-                else { memset(e, 0xff, 6); ++nleaf; }
+                else { acc += keep; if (acc >= 1.0 - 1e-9) acc -= 1.0; else { memset(e, 0xff, 6); ++nleaf; } }   // LEAF_KEEP: that fraction of the slots stays in reach (as rtnn_host's RTNN_LEAF_KEEP)
             }
         }
         if (q.size() != nn) { fprintf(stderr, "--leaf-far: %zu nodes walked, header %u\n", q.size(), nn); bad_patch = true; return; }
@@ -830,7 +831,7 @@ int main(int argc, char **argv)
     CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
     TICK("optix reference done");
     if (leaf_far) { std::vector<unsigned> lg((size_t)NR * 65); CK(cudaMemcpy(lg.data(), prm.islog, lg.size() * 4, cudaMemcpyDeviceToHost)); size_t bad = 0; for (unsigned i = 0; i < NR; ++i) bad += lg[(size_t)i * 65] != 0;
-        printf("leaf-far: OptiX made intersection calls for %zu of %u rays\n", bad, NR); if (bad > NR / 1000) { fprintf(stderr, "--leaf-far: too many rays still enter a leaf\n"); return 5; } }
+        printf("leaf-far: OptiX made intersection calls for %zu of %u rays\n", bad, NR); if (bad > NR / 1000 && !getenv("LEAF_KEEP")) { fprintf(stderr, "--leaf-far: too many rays still enter a leaf\n"); return 5; } }
     if (gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; CK(cudaDeviceSynchronize()); printf("gas patched after the OptiX reference launch\n"); }
     if (dump_ref) { FILE *rf = fopen(dump_ref, "wb"); fwrite(ref.data(), sizeof(RefOut), NR, rf); fclose(rf); }
 
