@@ -1,6 +1,6 @@
-"""kNN rehost: our heap against our program, timing and the breakdown (predictions: model/predictions_knn23.md). GPU 1. Raw on local scratch. Ray +x (gate 1).
+"""kNN rehost gates 2 and 3 and the breakdown (predictions: model/predictions_knn23.md). GPU 1. Raw on local scratch. Ray +x (gate 1).
 
-    /usr/bin/python3 run.py data | refs | build | gate | match | time | report
+    /usr/bin/python3 run.py data | refs | build | gate | exact | time | report
 """
 import glob, importlib.util, json, os, re, statistics as st, subprocess, sys, time
 import numpy as np
@@ -47,7 +47,7 @@ def prog(variant, n, extra):
 def refs():
     """Build the program variants and record every round's heaps (OptiX only)."""
     M = mk()
-    for v in ('full', 'reg'):
+    for v in ('full', 'dirz', 'nofresh', 'reg'):
         M.make('%s/prog_%s' % (TOP, v), v)
         for n in SETS:
             out = prog(v, n, {'KNNHEAP': '%s/h_%s_%s' % (TOP, v, n)})
@@ -125,30 +125,71 @@ def same_answer(id_a, d_a, id_b, d_b):
     return close, ids
 
 
-def match():
-    """Every round of the program: our heaps against its heaps (and the register heap program's against its). Smallest launch first: one warp block."""
+def truth(n, P, Q):
+    from scipy.spatial import cKDTree
+    t = cKDTree(P.astype(np.float64)); d, i = t.query(Q.astype(np.float64), k=K, workers=-1)
+    x = P[i] - Q[:, None, :]; d2 = (x.astype(np.float64) ** 2).sum(2)
+    return i, np.sort(d2, 1)
+
+
+def wrong_vs_truth(d_final, td2):
+    """Queries whose 16 distances (squared, float) are not the 16 nearest (relative 1e-5, absolute 1e-15)."""
+    d = np.sort(d_final.astype(np.float64), 1)
+    return ~(np.abs(d - td2) <= 1e-5 * td2 + 1e-15).all(1)
+
+
+def exact():
     result = {}; TS = O.stamp()
     for n, s in SETS.items():
-        Q = sets_load(n, 'q'); res = result[n] = {}
-        ours_round(n, s['r0'], np.arange(min(LANES, len(Q)), dtype=np.uint32), Q, label='_one')
-        print(n, 'one warp block: heaps agree with a CPU insert of OptiX candidates', flush=True)
-        active = np.arange(len(Q), dtype=np.uint32); r = np.float32(s['r0']); rd = 0; rows = []
+        P = sets_load(n, 'pts'); Q = sets_load(n, 'q'); nq = len(Q); res = result[n] = {}
+        j, _ = ours_round(n, s['r0'], np.arange(min(LANES, nq), dtype=np.uint32), Q, label='_one')
+        print(n, 'one warp block exact against a CPU insert of OptiX candidates', flush=True)
+        _, td2 = truth(n, P, Q)
+        # rule A: the program's stop rule, compared with the program round by round
+        final_i = np.zeros((nq, K), np.uint32); final_d = np.zeros((nq, K), np.float32); active = np.arange(nq, dtype=np.uint32); r = np.float32(s['r0']); rd = 0; rows = []
         while len(active) and rd < 15:
             rd += 1
             pr = prog_round('full', n, rd)
             if pr is None: sys.exit('STOP %s: the program ran fewer rounds' % n)
             if pr[0] != float(r) or not np.array_equal(pr[1], active): sys.exit('STOP %s round %d: radius or active set differs from the program' % (n, rd))
-            rg = prog_round('reg', n, rd)
             j, (cnt, ids, d) = ours_round(n, float(r), active, Q, label='_A%d' % rd)
-            close, same = same_answer(ids, d, pr[2], pr[3]); rc, rs = same_answer(rg[2], rg[3], pr[2], pr[3])
+            close, same = same_answer(ids, d, pr[2], pr[3])
             bits = float((d.view(np.uint32) == pr[3].view(np.uint32)).mean())
-            row = dict(round=rd, radius=float(r), active=len(active), distances_differ=int((~close).sum()), ids_differ=int((~same).sum()), register_program_differs=int((~(rc & rs)).sum()), distance_bits_equal=bits)
+            row = dict(round=rd, radius=float(r), active=len(active), distances_differ=int((~close).sum()), ids_differ=int((~same).sum()), distance_bits_equal=bits, host_check_bad=j['bad_ours_vs_cpu'], capped_reference=j['capped_queries'])
             rows.append(row)
-            print('%-7s round %2d active %6d | against the program: distances differ in %d queries, ids in %d; bit equal entries %.4f%%' % (n, rd, len(active), row['distances_differ'], row['ids_differ'], 100 * bits), flush=True)
-            active = active[cnt < K]; r = np.float32(r * np.float32(2.0))
+            print('%-7s rule A round %2d active %6d | vs the program: distances differ in %d queries, ids in %d; bit equal entries %.4f%%' % (n, rd, len(active), row['distances_differ'], row['ids_differ'], 100 * bits), flush=True)
+            done = cnt >= K
+            final_i[active[done]] = ids[done]; final_d[active[done]] = d[done]
+            if rd == 15 or not (~done).any(): final_i[active[~done]] = ids[~done]; final_d[active[~done]] = d[~done]
+            active = active[~done]; r = np.float32(r * np.float32(2.0))
         if prog_round('full', n, rd + 1) is not None: sys.exit('STOP %s: the program ran more rounds' % n)
-        res['rounds'] = rows
-    json.dump(result, open('%s/match_%s.json' % (RAW, TS), 'x'), indent=1)
+        res['ruleA_rounds'] = rows; res['ours_A_wrong_vs_cpu'] = int(wrong_vs_truth(final_d, td2).sum()); res['queries'] = nq
+        # the programs' own final answers
+        for v in ('full', 'dirz', 'nofresh', 'reg'):
+            fi = np.zeros((nq, K), np.uint32); fd = np.full((nq, K), 3.4028235e38, np.float32); k = 0
+            while True:
+                pr = prog_round(v, n, k + 1)
+                if pr is None: break
+                k += 1; fi[pr[1]] = pr[2]; fd[pr[1]] = pr[3]   # a query's last round wins
+            res['prog_%s_wrong_vs_cpu' % v] = int(wrong_vs_truth(fd, td2).sum()); res['prog_%s_rounds' % v] = k
+            res['prog_%s_answers_differ_from_full' % v] = None
+            if v == 'full': full_d, full_i = fd, fi
+            else:
+                close, same = same_answer(fi, fd, full_i, full_d)
+                res['prog_%s_answers_differ_from_full' % v] = int((~(close & same)).sum())
+        close, same = same_answer(final_i, final_d, full_i, full_d)
+        res['ours_A_final_differs_from_program'] = int((~(close & same)).sum())
+        # rule B: stop only when the 16th distance is inside r (then every closer point was offered)
+        final_d = np.zeros((nq, K), np.float32); active = np.arange(nq, dtype=np.uint32); r = np.float32(s['r0']); rd = 0
+        while len(active):
+            rd += 1
+            if rd > 30: sys.exit('STOP rule B rounds')
+            j, (cnt, ids, d) = ours_round(n, float(r), active, Q, label='_B%d' % rd)
+            done = (cnt >= K) & (d[:, 15] <= r * r)
+            final_d[active[done]] = d[done]; active = active[~done]; r = np.float32(r * np.float32(2.0))
+        res['ours_B_rounds'] = rd; res['ours_B_wrong_vs_cpu'] = int(wrong_vs_truth(final_d, td2).sum())
+        print(n, json.dumps({k: v for k, v in res.items() if k != 'ruleA_rounds'}), flush=True)
+    json.dump(result, open('%s/exact_%s.json' % (RAW, TS), 'x'), indent=1)
 
 
 # ---------------------------------------------------------------- timing
@@ -158,7 +199,7 @@ def warm():
 
 
 def timing():
-    """The program's rounds. Each round: ours (full, dist, none) in its own process, 9 launches; the program and the register heap program: one process per repetition, every round launched 9 times.
+    """Rule A rounds. Each round: ours (full, dist, none) in its own process, 9 launches; the program and the register heap program: one process per repetition, every round launched 9 times.
     Warm time of a round = median of launches 2 to 9. 3 repetitions, interleaved, a 2 s warm up process before each process."""
     subprocess.run(['nvcc', '-O2', '-arch=sm_89', '-o', TOP + '/warm', os.path.join(A.ROOT, 'ttu', 'bench', 'Base_1', 'warm.cu')], check=True, env=O.ENV, capture_output=True)
     out = []
@@ -208,4 +249,4 @@ def report():
 
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    {'data': data, 'refs': refs, 'build': build, 'gate': gate, 'match': match, 'time': timing, 'report': report}[sys.argv[1]]()
+    {'data': data, 'refs': refs, 'build': build, 'gate': gate, 'exact': exact, 'time': timing, 'report': report}[sys.argv[1]]()

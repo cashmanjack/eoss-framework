@@ -34,3 +34,6 @@ rms log error by kind (predicted over measured loaded latency):
 | ark | 3 | 2.44 | 1.99 | 0.55 | 1.97 | 1.50 |
 | all | 21 | 1.17 | 0.86 | 1.97 | 0.85 | 0.58 |
 | all but Arkade | 18 | 0.78 | 0.45 | 2.11 | 0.45 | 0.16 |
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.

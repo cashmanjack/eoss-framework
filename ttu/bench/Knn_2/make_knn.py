@@ -1,7 +1,7 @@
 """Our growing radius kNN OptiX program from its original sources (~/knn, no probe code), as variants. CPU only.   make_knn.py DEST VARIANT
-Both variants have the three fixes it needs to run (context before OptiX, GAS kept alive, hitT 0) and reset the heaps every round.
-    full     the program
-    reg      the program with the register heap any hit program (F138, notes/q15/diffs/knn_anyhit_reg.diff)
+Every variant has the three fixes it needs to run (context before OptiX, GAS kept alive, hitT 0). 'fresh' resets the heaps every round (the reference program).
+    full     fixes + fresh heaps                       nofresh  the fixes only (heaps reused by launch index, as first written)
+    dirz     full with the ray along +z                reg      full with the register heap any hit program (F138, ttu/bench/Knn_3/knn_anyhit_reg.diff)
 All write each round's heaps when KNNHEAP=prefix is set, and with REPEAT=n launch every round n times (heaps reset before each) with a CUDA event time per launch."""
 import os, shutil, subprocess, sys
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
@@ -13,16 +13,18 @@ def sub(path, old, new):
 
 
 def make(dest, variant):
-    assert variant in ('full', 'reg')
+    assert variant in ('full', 'nofresh', 'dirz', 'reg')
     os.makedirs(dest, exist_ok=True)
     for f in ('knn_device.cu', 'knn_host.cu'): shutil.copy(os.path.join(SRC, f), dest)
-    shutil.copy(os.path.join(ROOT, 'notes', 'rebuild', 'overlay', 'knn', 'aabb.cu'), dest)
+    shutil.copy(os.path.join(ROOT, 'ttu', 'bench', 'Knn_3', 'aabb.cu'), dest)
     d, h = dest + '/knn_device.cu', dest + '/knn_host.cu'
-    if variant == 'reg': subprocess.run(['patch', '-s', d, os.path.join(ROOT, 'notes', 'q15', 'diffs', 'knn_anyhit_reg.diff')], check=True)
+    if variant == 'reg': subprocess.run(['patch', '-s', d, os.path.join(ROOT, 'ttu', 'bench', 'Knn_3', 'knn_anyhit_reg.diff')], check=True)
     sub(d, 'optixReportIntersection(1e-6f, 0u);', 'optixReportIntersection(0.0f, 0u);')
+    if variant == 'dirz': sub(d, 'float3 direction = make_float3(1.0f, 0.0f, 0.0f);', 'float3 direction = make_float3(0.0f, 0.0f, 1.0f);')
     sub(h, '    OPTIX_CHECK(optixInit());', '    CUDA_CHECK(cudaFree(0));\n    OPTIX_CHECK(optixInit());')
     sub(h, '        cudaFree(d_temp);\n        cudaFree(d_output);', '        cudaFree(d_temp);')
-    sub(h, '        LaunchParams* d_params;\n', '        for (int i = 0; i < num_active; i++) for (int j = 0; j < two_K; j += 2) { h_init[(size_t)i * two_K + j] = 0xFFFFFFFF; h_init[(size_t)i * two_K + j + 1] = 0x7f7fffff; }\n        CUDA_CHECK(cudaMemcpy(d_heap, h_init.data(), (size_t)num_active * two_K * sizeof(unsigned int), cudaMemcpyHostToDevice));\n        LaunchParams* d_params;\n')
+    if variant != 'nofresh':
+        sub(h, '        LaunchParams* d_params;\n', '        for (int i = 0; i < num_active; i++) for (int j = 0; j < two_K; j += 2) { h_init[(size_t)i * two_K + j] = 0xFFFFFFFF; h_init[(size_t)i * two_K + j + 1] = 0x7f7fffff; }\n        CUDA_CHECK(cudaMemcpy(d_heap, h_init.data(), (size_t)num_active * two_K * sizeof(unsigned int), cudaMemcpyHostToDevice));\n        LaunchParams* d_params;\n')
     sub(h, '        OPTIX_CHECK(optixLaunch(pipeline, stream, (CUdeviceptr)d_params, sizeof(LaunchParams), &sbt, num_active, 1, 1));\n        cudaStreamSynchronize(stream);\n', '''        {
             const int reps = getenv("REPEAT") ? atoi(getenv("REPEAT")) : 1; cudaEvent_t ev0, ev1; cudaEventCreate(&ev0); cudaEventCreate(&ev1);
             for (int rep = 0; rep < reps; ++rep) {

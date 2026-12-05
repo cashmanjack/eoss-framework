@@ -52,3 +52,6 @@ rounds 1 to 4: rms log error before 2.11, after (max) 0.56, after (sum) 0.52; su
 |---|---|---|---|---|---|---|---|---|---|---|
 | 100000 | 10.4 | 2.15 | 0.78 to 6.76 | 5.06, 6.45 | 2.11 | 5.58 | 6.97 | -1.57 | -0.62 | -0.40 |
 | 1000000 | 74.3 | 30.27 | 11.0 to 95.1 | 66.82, 84.78 | 29.73 | 74.25 | 92.21 | -0.90 | -0.00 | 0.22 |
+
+---
+Note 2026-12-05: the growing radius kNN program timed here stops a query once it was offered 16 points and is not exact (F563). Exact timings, on triton at other sizes, are in F565 (model/results_knn_exact.md). These numbers were not rerun or changed.
