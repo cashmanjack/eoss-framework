@@ -354,7 +354,7 @@ def do_measure():
     if bc.sh(['git', '-C', bc.REPO, 'merge-base', '--is-ancestor', c1, c2]).returncode != 0: raise SystemExit('calibration commit is not an ancestor of the prediction commit')
     pred = json.load(open(pf)); doc = common_doc('measure')
     if pred['label'] != LABEL or pred['data_sha256_12'] != doc['data_sha256_12']: raise SystemExit('prediction file is for another label or data file')
-    radii = {K: v['radius'] for K, v in pred.get('rtnn', {}).items() if 'radius' in v}; v2 = bc.need_v2(OUT, LABEL, doc['data_sha256_12'], radii); doc.update(v2_predictions=v2)      # RULE.md revision 2.5
+    radii = {K: v['radius'] for K, v in pred.get('rtnn', {}).items() if 'radius' in v}; v2 = bc.need_v2(OUT, LABEL, doc['data_sha256_12'], radii); v3 = bc.need_v2(OUT, LABEL, doc['data_sha256_12'], radii, ver='v3'); doc.update(v2_predictions=v2, v3_predictions=v3)      # RULE.md revision 2.5
     warm_ready(); pts = load(A.data); N = len(pts); doc.update(N=N, predictions_file=os.path.relpath(pf, bc.REPO), predictions_commit=c2, calibration_commit=c1, mappings=MAPS)
     if 'rtnn' in MAPS: doc['rtnn'] = meas_rtnn(pred)
     if 'trueknn' in MAPS: doc['trueknn'] = meas_tk(pred, N)
@@ -378,7 +378,7 @@ def do_score():
     rows = []
     for K, v in P.get('rtnn', {}).items():
         m = M.get('rtnn', {}).get(K, {}).get('median_ms')
-        rows.append(row('PRIMARY', 'RTNN K%s' % K, v.get('primary_ms'), m)); rows.append(row('SECONDARY (uncalibrated v1)', 'RTNN K%s' % K, v.get('secondary_uncalibrated_ms'), m))
+        rows.append(row('SECONDARY (calibration row v1-S, radius mode)', 'RTNN K%s' % K, v.get('primary_ms'), m)); rows.append(row('SECONDARY (uncalibrated v1)', 'RTNN K%s' % K, v.get('secondary_uncalibrated_ms'), m))
     if 'trueknn' in P: rows.append(row('PRIMARY', 'TrueKNN k%s' % P['trueknn'].get('k'), P['trueknn'].get('primary_ms'), M.get('trueknn', {}).get('median_ms')))
     if 'arkade' in P: rows.append(row('PRIMARY', 'Arkade', P['arkade'].get('primary_ms'), M.get('arkade', {}).get('device', {}).get('median_ms')))
     rel = []

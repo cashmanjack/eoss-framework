@@ -244,3 +244,15 @@ c815bfcf3d3e  model/v3/counts_24.json
 0bbde88f3cf7  model/v3/v3_predictions_24.json
 3cb75654c82a  model/v3/fit.py
 ```
+
+---
+
+# Revision (2026-12-04, triton, before any blind dataset exists): v3 is the primary RTNN model
+
+Asked for by Jack. No model file, constant or hash changes; only which row is primary.
+
+- **PRIMARY for the RTNN search launch: model v3** (above), kNN mode, predicted with `model/blind_tools/blind_predict_v3.py` and scored against the kNN mode search time. Its expectations P1 to P4 and known limits above stand.
+- **Secondary:** model v2 (kNN mode), model v1 uncalibrated (radius mode), and the old calibration row v1-S (radius mode), which is kept and not redesigned.
+- **Written expectation for the calibration row (F555):** with clean builds the stub is not faster than the real program, the callback cost clamps to zero, d_S = -1.0110154, and the row equals the uncalibrated v1 form with its per candidate cost lowered by the constant 1.011 cycles (4.9 to 3.89). It carries no information beyond uncalibrated v1. (A constant per candidate, not a constant number of milliseconds.) If a future stub did come out faster than real, this expectation fails and the row is reported as it comes.
+- **TrueKNN and Arkade rows are unchanged**: v3 does not predict them, so their primary status stays with v1-S as written above.
+- **Earlier validations of v1-S** (F422 on the RTX 5090, F424 on the RTX 4090) were calibrated on and compared with probe builds. They describe that program, not RTNN (F555). F424 is to be rerun on the 4090 by tethys.

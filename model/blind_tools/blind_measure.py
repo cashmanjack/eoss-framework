@@ -29,6 +29,7 @@ def main():
     if P['label'] != label: raise SystemExit('label mismatch: prediction is %s, this run is %s' % (P['label'], label))
     if bc.sha12(a.data) != P['data_sha256_12']: raise SystemExit('data file hash differs from the prediction file: refusing')
     v2 = bc.need_v2(out, label, P['data_sha256_12'], {K: P['pred'][str(K)]['radius'] for K in P['ks']})      # RULE.md revision 2.5
+    v3 = bc.need_v2(out, label, P['data_sha256_12'], {K: P['pred'][str(K)]['radius'] for K in P['ks']}, ver='v3')      # RULE.md revision 2.8
     builds = {}
     for s in a.rtnn: k, p = s.split('=', 1); builds[int(k)] = p
     if not builds: builds = {K: bc.clean_rtnn(K) for K in P['ks'] if os.path.exists(bc.clean_rtnn(K))}      # RULE.md revision 2.7
@@ -60,7 +61,7 @@ def main():
         if not sm: res_[str(K)]['missing'] = 'no run at full clock'
         print('K %d %s mode: search compute median %s ms (%d runs used, %d excluded below full clock, %d attempts)' % (K, mode, res_[str(K)]['search_ms_median'], len(good), bc.n_excluded(runs), res_[str(K)]['attempts']), flush=True)
     os.remove(comma)
-    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)',
+    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, v3_predictions=v3, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)',
                rtnn_builds=checked_builds, tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res, rows_knn=res_knn)
     mj = os.path.join(out, 'measured_%s.json' % ts)
     with open(mj, 'x') as f: json.dump(doc, f, indent=1)
