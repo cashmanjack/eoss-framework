@@ -5,7 +5,8 @@
 // on the GPU, a download of one status word per active query, next round with 2r. The final lists (32 words per query) are downloaded once, after the last round.
 // (F565 built the table on the CPU and downloaded every 68 word out record each round.)
 // Stop rule: 16 offered AND the 16th distance within the radius. Phases are wall clock with the device synchronized at each boundary.
-// Every GAS stays allocated until the process exits (no later tree reuses an earlier tree's addresses). Pipeline and fixed buffers are made once, outside the timed region.
+// Tree buffers are made once (2026-12-05): one temporary buffer and one GAS buffer per round, allocated at first use, which is in the first (discarded) search, and reused by later searches.
+// So round i of every search rebuilds the same tree (same radius) at the same address, and one search never has two trees at one address. Pipeline and fixed buffers are made once too.
 #pragma once
 
 __global__ void e2e_aabbs(const float4 *geom, float *aabbs, float radius, int count)
@@ -79,6 +80,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
     const unsigned start_flags = 0x2484000u;
     FILE *jf = fopen(json, "w"); fprintf(jf, "{\n \"e2e_reps\": %d, \"dry\": %d, \"first\": %d, \"pts\": %d, \"queries\": %d, \"r0\": %.9g,\n \"reps\": [", reps, (int)dry, (int)first, npts, nq, r0);
     size_t unfinished = 0;
+    CUdeviceptr tmp = 0; size_t tmp_bytes = 0, gas_bytes = 0; std::vector<CUdeviceptr> slots;   // the tree buffers
     for (int rep = 0; rep < reps; ++rep) {
         double ph[PH_N] = {0}; std::string rounds_js;
         double bb[4] = {0};   // the build phase in parts: box kernel, memory calls before the build, optixAccelBuild + synchronize, free of the temporary buffer
@@ -102,10 +104,12 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             bi.customPrimitiveArray.aabbBuffers = &dbb; bi.customPrimitiveArray.numPrimitives = npts; bi.customPrimitiveArray.strideInBytes = 24; bi.customPrimitiveArray.flags = &gflags; bi.customPrimitiveArray.numSbtRecords = 1;
             OptixAccelBuildOptions ao{}; ao.buildFlags = OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
             OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi, 1, &bs));
-            CUdeviceptr tmp, gas; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes));
-            { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }
-              straddles += (int)held.size(); for (auto h_ : held) cudaFree((void *)h_); }
-            blap(1); OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); blap(2); CK(cudaFree((void *)tmp)); blap(3);
+            if (!tmp) { CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes)); tmp_bytes = bs.tempSizeInBytes; gas_bytes = bs.outputSizeInBytes; }
+            if (bs.tempSizeInBytes != tmp_bytes || bs.outputSizeInBytes != gas_bytes) { fprintf(stderr, "tree buffer sizes changed in round %d\n", rd); return 2; }
+            if ((int)slots.size() < rd) { CUdeviceptr g = 0; std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&g, bs.outputSizeInBytes)); if (((unsigned long long)g & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(g); }
+              straddles += (int)held.size(); for (auto h_ : held) cudaFree((void *)h_); slots.push_back(g); }
+            const CUdeviceptr gas = slots[rd - 1];
+            blap(1); OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); blap(2); blap(3);
             if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes >= 0x100000000ull) { fprintf(stderr, "the GAS straddles a 4 GB boundary\n"); return 2; }
             lap(PH_BUILD);
             if (rep == 0 && getenv("BUILDHASH")) {   // in the discarded search only: what goes into the build

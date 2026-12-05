@@ -4,6 +4,7 @@
     fixed      the three fixes, heaps reset every round, stop only when 16 were offered AND the 16th distance is within the radius, whole search timing (E2E=reps, LISTS=file)
     fixedreg   fixed with the register heap any hit program (F138, knn_anyhit_reg.diff)
     fixedgu, fixedreggu   fixedg / fixedregg with rays built on the GPU and no host to device copy above 64 KB inside a round (the same change as ours)
+    fixedgub, fixedreggub   fixedgu / fixedreggu with the tree buffers made once (one temporary buffer, one tree buffer per round, kept across searches)
     fixedg, fixedregg   fixed / fixedreg with our host changes (pack.cu): per round one status word per active query is downloaded, the final lists once. Device program unchanged."""
 import os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,8 +108,24 @@ int main(int argc, char** argv) {''')
     sub(h, '        CUDA_CHECK(cudaMemcpyAsync(d_act, active_indices.data(), (size_t)num_active * 4, cudaMemcpyHostToDevice, stream));\n', '')
 
 
+def hostb(h):
+    """On top of hostu(): the tree buffers are made once, as ours (rtnn_e2e.h): one temporary buffer and one tree buffer per round, made at first use (the discarded first search)."""
+    sub(h, '    auto build_bvh = [&](float radius) {\n', """    void* s_temp = nullptr; size_t s_temp_bytes = 0, s_out_bytes = 0; std::vector<void*> s_out; int slot = 0;
+    auto build_bvh = [&](float radius) {
+""")
+    sub(h, """        CUDA_CHECK(cudaMalloc(&d_temp, gasBufferSizes.tempSizeInBytes));
+        CUDA_CHECK(cudaMalloc(&d_output, gasBufferSizes.outputSizeInBytes));
+""", """        if (!s_temp) { CUDA_CHECK(cudaMalloc(&s_temp, gasBufferSizes.tempSizeInBytes)); s_temp_bytes = gasBufferSizes.tempSizeInBytes; s_out_bytes = gasBufferSizes.outputSizeInBytes; }
+        if (gasBufferSizes.tempSizeInBytes != s_temp_bytes || gasBufferSizes.outputSizeInBytes != s_out_bytes) { std::cerr << "tree buffer sizes changed\\n"; exit(2); }
+        if ((int)s_out.size() < slot) { void* p; CUDA_CHECK(cudaMalloc(&p, s_out_bytes)); s_out.push_back(p); }
+        d_temp = s_temp; d_output = s_out[slot - 1];
+""")
+    sub(h, '        cudaFree(d_temp);\n', '')
+    sub(h, '        launch_params.handle = build_bvh(current_radius);\n', '        slot = round;\n        launch_params.handle = build_bvh(current_radius);\n')
+
+
 def make(dest, variant):
-    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu')
+    assert variant in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu', 'fixedgub', 'fixedreggub')
     os.makedirs(dest, exist_ok=True)
     for f in ('knn_device.cu', 'knn_host.cu'): shutil.copy(os.path.join(SRC, f), dest)
     shutil.copy(os.path.join(HERE, 'aabb.cu'), dest)
@@ -124,8 +141,8 @@ def make(dest, variant):
         sub(d, '    params.counts[idx] = count;\n', '    if (count == (unsigned int)params.K && __uint_as_float(heap[params.two_K - 1]) > ray.w * ray.w) count = params.K - 1;   // stop rule\n    params.counts[idx] = count;\n')
         e2e(h)
     extra = []
-    if variant.endswith(('g', 'gu')):
-        hostg(h); hostu(h) if variant.endswith('gu') else None; shutil.copy(os.path.join(HERE, 'pack.cu'), dest); extra = ['pack.cu']
+    if variant.endswith(('g', 'gu', 'gub')):
+        hostg(h); hostu(h) if variant.endswith(('gu', 'gub')) else None; hostb(h) if variant.endswith('gub') else None; shutil.copy(os.path.join(HERE, 'pack.cu'), dest); extra = ['pack.cu']
     for inc in ('<cstdio>', '<cstring>'):
         if variant != 'asis' and '#include ' + inc not in open(h).read(): sub(h, '#include <iostream>', '#include %s\n#include <iostream>' % inc)
     env = dict(os.environ, PATH=os.path.expanduser('~/opt/cuda-12.8/bin') + ':' + os.environ['PATH'])

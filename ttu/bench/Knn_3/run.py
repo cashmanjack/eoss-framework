@@ -40,7 +40,7 @@ def prog(variant, n, extra, tolerate=False):
 def data():
     K1.SETS = SETS
     K1.data()
-    for v in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu'): M.make('%s/prog_%s' % (TOP, v), v)
+    for v in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg', 'fixedgu', 'fixedreggu', 'fixedgub', 'fixedreggub'): M.make('%s/prog_%s' % (TOP, v), v)
 
 
 # ---------------------------------------------------------------- CPU truth
@@ -334,6 +334,9 @@ def bits():
                 n, who, int((~(np.abs(x - y) <= 1e-6 * y).all(1)).sum()), int((~(below(ia, x) == below(ib, y)).all(1)).sum()), 100 * float((da == db).mean()), int(np.abs(da.astype(np.int64) - db.astype(np.int64)).max())), flush=True)
 
 
+UB = (('program', 'fixedgub'), ('register heap program', 'fixedreggub'))
+
+
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    {'data': data, 'time3': lambda: timing(U, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eu'), 'progs': lambda: [M.make('%s/prog_%s' % (TOP, v), v) for _, v in U], 'time2': lambda: timing(G, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eg'), 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
+    {'data': data, 'time5': lambda: timing(UB, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eub'), 'time3': lambda: timing(U, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eu'), 'progs': lambda: [M.make('%s/prog_%s' % (TOP, v), v) for _, v in U], 'time2': lambda: timing(G, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eg'), 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
