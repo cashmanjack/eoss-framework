@@ -40,7 +40,7 @@ def prog(variant, n, extra, tolerate=False):
 def data():
     K1.SETS = SETS
     K1.data()
-    for v in ('asis', 'written', 'fixed', 'fixedreg'): M.make('%s/prog_%s' % (TOP, v), v)
+    for v in ('asis', 'written', 'fixed', 'fixedreg', 'fixedg', 'fixedregg'): M.make('%s/prog_%s' % (TOP, v), v)
 
 
 # ---------------------------------------------------------------- CPU truth
@@ -189,12 +189,13 @@ def first():
 REPS = 11   # the first search is discarded: median of 10
 
 
-def timing():
+def timing(programs=(('program', 'fixed'), ('register heap program', 'fixedreg')), only=None, tag='e2e'):
     subprocess.run(['nvcc', '-O2', '-arch=sm_89', '-o', TOP + '/warm', os.path.join(A.ROOT, 'ttu', 'bench', 'Base_1', 'warm.cu')], check=True, env=O.ENV, capture_output=True)
     out = {}
     for n, s in SETS.items():
+        if only and n != only: continue
         res = out[n] = {}
-        for what, v in (('program', 'fixed'), ('register heap program', 'fixedreg')):
+        for what, v in programs:
             warm()
             lf = '%s/lists_%s_%s_%s.bin' % (RAW, v, n, O.stamp())
             p = prog(v, n, {'E2E': str(REPS), 'LISTS': lf})
@@ -209,7 +210,8 @@ def timing():
         j, ids, d = ours(n, REPS, [], 'e2e_%s' % n)
         res['ours'] = dict(reps=j['reps'], wrong=wrong(n, ids, d), left=max(x['left_active'] for x in j['reps']))
         print(n, 'ours rounds', len(j['reps'][-1]['rounds']), 'left', res['ours']['left'], 'wrong', res['ours']['wrong'], flush=True)
-    json.dump(out, open('%s/e2e_%s.json' % (RAW, O.stamp()), 'x'), indent=1)
+    json.dump(out, open('%s/%s_%s.json' % (RAW, tag, O.stamp()), 'x'), indent=1)
+    table(out)
 
 
 # ---------------------------------------------------------------- four candidates per lane (model/predictions_knn4.md)
@@ -254,6 +256,21 @@ def time4():
 
 
 ROWS = ['tree_build', 'extra_optix_launch', 'point_table', 'prep_upload', 'search_launch', 'download', 'host']
+
+
+def table(T):
+    for n, res in T.items():
+        names = list(res)
+        rows = {w: res[w]['reps'][1:] for w in names}
+        m = lambda w, f: st.median(f(x) for x in rows[w])
+        print('\n%s (%d points, %d queries, K 16), ms, median of %d\n| | %s |' % (n, SETS[n]['n'], SETS[n]['q'], len(rows[names[0]]), ' | '.join(names)))
+        for label, ks in (('point table', ['point_table']), ('extra OptiX launch', ['extra_optix_launch']), ('search launches', ['search_launch']), ('downloads', ['download']), ('other host work', ['prep_upload', 'host']), ('tree builds', ['tree_build'])):
+            print('| %s | %s |' % (label, ' | '.join('%.2f' % m(w, lambda x: sum(x.get(k, 0.0) for k in ks)) for w in names)))
+        print('| total | %s |' % ' | '.join('%.2f (%.2f to %.2f)' % (m(w, lambda x: x['total']), min(x['total'] for x in rows[w]), max(x['total'] for x in rows[w])) for w in names))
+        print('| wrong | %s |' % ' | '.join(str(res[w]['wrong']) for w in names))
+
+
+G = (('program', 'fixedg'), ('register heap program', 'fixedregg'))
 
 
 def report():
@@ -316,4 +333,4 @@ def bits():
 
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    {'data': data, 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
+    {'data': data, 'time2': lambda: timing(G, sys.argv[2] if len(sys.argv) > 2 else None, 'e2eg'), 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()
