@@ -16,7 +16,14 @@ def keep(f):
 
 def exact():
     for f in FRACS:
-        keep(f); W.exact()
+        keep(f)
+        # small cases first. An edited tree (f < 1) differs from the CPU brute force by construction: the reference is OptiX on the same tree; f = 1 also against the CPU
+        for name, (variant, cap) in A.builds().items():
+            for k, a in (A.SMALL.items() if cap == 64 else [('one', A.SMALL['one'])]):
+                j = A.O.invoke(A.binp(name, 1), 'chk_%s_%s_%g' % (name, k, f), ['--mode', 'real', '--stats-only'] + A.hopts(variant, cap) + a)
+                if j['bad_ours_vs_optix'] or j['unfinished'] or (f == 1.0 and j['bad_ours_vs_cpu']):
+                    sys.exit('STOP wrong %s %s keep %g %s' % (name, k, f, j))
+            print('small', name, 'keep', f, 'agrees', flush=True)
         for n in A.SETS:
             v = A.build_name('quad', n); cap = A.caps()[n]
             for o in A.ORDERS:
