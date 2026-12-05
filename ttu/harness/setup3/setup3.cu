@@ -340,6 +340,12 @@ static std::vector<std::vector<Tri>> make_scene(const std::string &s)
     if (s == "tri1") return {{t0}};
     if (s == "tri2") return {{t0, t1}};
     if (s == "tri2g") return {{t0}, {t1}};
+    if (s.rfind("tris:", 0) == 0) {   // Prec_1: FILE = 9 float32 per triangle
+        FILE *f = fopen(s.c_str() + 5, "rb"); if (!f) { fprintf(stderr, "tris:FILE\n"); exit(2); }
+        std::vector<Tri> v; Tri t; static_assert(sizeof(Tri) == 36, "Tri"); while (fread(&t, sizeof t, 1, f) == 1) v.push_back(t); fclose(f);
+        if (v.empty()) { fprintf(stderr, "tris: no triangles\n"); exit(2); }
+        return {v};
+    }
     if (s.rfind("pts:", 0) == 0) {   // Boxcost (--aabb only): FILE:R, FILE = float32 x y z per point; box k = point k +- R, as RTNN builds its radius search boxes
         const size_t c = s.rfind(':'); const float r = (float)atof(s.c_str() + c + 1);
         FILE *f = fopen(s.substr(4, c - 4).c_str(), "rb"); if (!f || !(r > 0)) { fprintf(stderr, "pts:FILE:R\n"); exit(2); }
@@ -455,6 +461,7 @@ int main(int argc, char **argv)
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0; std::string commit = "none";   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
+    const char *dump_r3 = nullptr;   // Prec_1: append register 3 (1 = the session returned a candidate) of every lane, last launch of each chunk
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
@@ -466,6 +473,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
         else if (!strcmp(argv[a], "--leaf-far")) leaf_far = true;
+        else if (!strcmp(argv[a], "--dump-r3") && a + 1 < argc) dump_r3 = argv[++a];
         else if (!strcmp(argv[a], "--gas-patch") && a + 1 < argc) gas_patch = argv[++a];
         else if (!strcmp(argv[a], "--gas-patch-late") && a + 1 < argc) { gas_patch = argv[++a]; gas_patch_late = true; }   // malformed trees: OptiX only ever traverses the unedited GAS
         else if (!strcmp(argv[a], "--cands") && a + 1 < argc) cands = atoi(argv[++a]);
@@ -1298,6 +1306,7 @@ int main(int argc, char **argv)
         if (sib_sm >= 0) fprintf(jf, ", \"sib\": {\"sm\": %u, \"sm2\": %u, \"timedout\": %u, \"thrash_ns\": %llu, \"t0\": %llu, \"t1\": %llu}", sib_st->sm, sib_st->sm2, sib_st->timedout, (unsigned long long)(sib_st->t1 - sib_st->t0), (unsigned long long)sib_st->t0, (unsigned long long)sib_st->t1);
         fprintf(jf, "}");
         if (leaf_far && it == repeat - 1) for (size_t i = 0; i < TOTAL; ++i) { const unsigned *R = &o[i * N]; ++lf_lanes; lf_ans += R[3] != 0; lf_pend += (R[56] | R[57] | R[58] | R[59] | R[60] | R[61] | R[70] | R[71]) != 0; }
+        if (dump_r3 && it == repeat - 1) { FILE *df = fopen(dump_r3, "ab"); for (size_t i = 0; i < TOTAL; ++i) fwrite(&o[i * N + 3], 4, 1, df); fclose(df); }
         if (it == repeat - 1) out = std::move(o);
         if (vic_sm >= 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
