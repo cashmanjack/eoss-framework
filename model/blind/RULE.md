@@ -274,3 +274,14 @@ db8e6bd2f0f0  model/blind_tools/blind_measure.py
 b6cb1f8f5456  model/blind_tools/blind_primary.py
 b246dd603a84  model/blind_tools/blind_score.py
 ```
+
+## Revision, 2026-12-05 (revision 2.13, triton, before any blind dataset exists): row R2 has no round cap; written before the code. Revision 2.12 is confirmed by Jack.
+
+Asked for by Jack, 2026-12-05. No blind data has been seen. The text above is kept as written.
+
+**Reason (F578).** Our kNN programs stop after 15 rounds. On Porto 1M with queries = points one query was still unfinished then (its 16th neighbor lies beyond the radius of round 15), so R2 timed a search that was not complete.
+
+1. Both programs of row R2 (original heap and register heap, exact builds) **run until every query has finished**. No round cap. A build still stops with an error if the radius stops being finite, and the process timeout is unchanged.
+2. Nothing else of R2 changes: constant 3.57, K 16, start radius r0, queries = points, ncu sum over all `optixLaunch` kernels, medians of 3.
+3. The measure step and `r2check` report, per build, the rounds used and the GPU launch time of the rounds after the 15th (median over the runs).
+4. The 2.12 text above (calibration build without termination against the stub) is confirmed.
