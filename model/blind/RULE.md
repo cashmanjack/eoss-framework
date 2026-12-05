@@ -292,3 +292,12 @@ Tool hashes after the code of revision 2.13 and the move of the private BVH dump
 4375b22de879  model/blind_tools/blind_primary.py
 7261feb36c00  ttu/bench/Knn_3/make.py
 ```
+
+## Revision, 2026-12-05 (revision 2.14, triton, before any blind dataset exists): the TrueKNN round lines are all parsed; a tool fix, not a rule change; written before the code
+
+**Bug.** The tool's parser of the recorder's round lines accepted a radius made of digits and dots only. A radius below 1e-4 prints in exponent form, so those rounds were silently dropped, in the CP-TK calibration and in the full measurement. On Porto 1M (K 16, r0 7.62939e-06)
+rounds 1 to 4 of 20 were lost: the measured sum was 60.1 instead of 73.2 ms, and the calibration divided the callback cycles of rounds 5 to 18 of the sample by the replay box hits of rounds 1 to 14. 100,000 uniform points are not affected (all radii above 1e-4).
+
+1. The parser reads any radius number. The rule already says "sum over all rounds".
+2. A run whose parsed rounds are not exactly 1 to n, n the number of rounds the program itself reports, is refused.
+3. No constant, form, seed or scoring change. The dry run files written before this revision stay as they are and their TrueKNN Porto row is wrong.
