@@ -78,7 +78,7 @@ int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
-    int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false;
+    int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -116,6 +116,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--e2e-lists") && a + 1 < argc) e2e_lists = argv[++a];
         else if (!strcmp(argv[a], "--e2e-dry")) e2e_dry = true;   // every host step and tree build, no ttu_one launch
         else if (!strcmp(argv[a], "--e2e-first")) e2e_first = true;   // smallest first: round 1 of the first 128 queries only
+        else if (!strcmp(argv[a], "--e2e-build-only")) e2e_build_only = true;   // only the 11 trees of the Porto search, timed in parts; no launch of ttu_one
         else if (!strcmp(argv[a], "--trace")) trace = true;   // for a build_rtnn.py --trace kernel: per session answer words in a per lane trace area (64 sessions of 128 bytes) behind the out records
         else { fprintf(stderr, "unknown option %s\n", argv[a]); return 2; }
     }
@@ -196,7 +197,7 @@ int main(int argc, char **argv)
     if (e2e_reps > 0) {
         if (!knn_kind || !compact || !recpts || cap != 64 || !e2e_q || !load_pts || warps != 4) { fprintf(stderr, "--e2e: with --knn full --recpts --compact --cap 64 --warps 4 --load-pts --e2e-q\n"); return 2; }
         std::vector<float4> EQ; load3(e2e_q, EQ);
-        return run_e2e(ctx, pipe, sbt, P, EQ, r, words, dir_x, e2e_reps, e2e_dry, e2e_first, e2e_lists, argv[3]);
+        return run_e2e(ctx, pipe, sbt, P, EQ, r, words, dir_x, e2e_reps, e2e_dry, e2e_first, e2e_lists, argv[3], e2e_build_only);
     }
     RParams prm{}; prm.q = dQ; prm.pts = dP; prm.r2 = r2; prm.n = TOTAL; prm.handle = h; prm.cap = cap;
     prm.candlog = nullptr; if (have_cl) { CK(cudaMalloc((void **)&prm.candlog, (size_t)TOTAL * 256 * 4)); CK(cudaMemset(prm.candlog, 0, (size_t)TOTAL * 256 * 4)); } CK(cudaMalloc((void **)&prm.nbr, (size_t)TOTAL * S * 4)); CK(cudaMalloc((void **)&prm.ncand, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&prm.inst, 18 * 8));
