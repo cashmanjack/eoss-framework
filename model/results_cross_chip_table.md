@@ -106,3 +106,5 @@ F430: the stack scene on the 4090, the stack row filled (53 rows). The 5090 tria
 F431 and F432: 2 rows added (inside origin hits of the built in sphere, entry only sphere neighbour search against custom primitives); other chips "n m". Counted from the table: 55 rows.
 | Handoff | built in sphere (OptiX 8.1) reports a hit for a ray that starts inside: option variants with a hit | n m | n m | n m | 0 of 56 (F431; the guide says a back face hit) | F431, F428 |
 | Workloads | fixed radius search, entry only built in spheres over custom AABB primitives: candidates per query, time (1M queries uniform and clustered, K 5 and 50, device scope with Morton sort) | n m | n m | n m | 0.72 to 0.74 times the candidates, 1.04 to 1.61 times the time (count only 1.33 to 1.98); CLOVER hubs 95, 109, 94, 111 ms, custom 2.2, 38, 18, 275 ms | F432 |
+
+**Marked 2026-12-04 (F555):** the "RTNN callback cost" row and the calibrated RTNN rows from F422 (5090) are probe build results (RTNN with our switched off lane probe), as are the F424 (4090) cells until tethys reruns them with clean builds.
