@@ -1024,3 +1024,10 @@ Short dated list of what we have learned, in words only. Details and evidence ar
 627. **2026-12-04, tethys (RTX 4090, predictions first): sizing RT-BarnesHut's four global arrays to the input saves 2.0 s of the whole process, with bit identical forces.** 2.77 to 0.81 s at 100,000 bodies, 4.49 to 2.55 s at 1,000,000. File model/next4/barneshut.md.
 
 628. **2026-12-04, tethys GPU 1 (RTX 4090, predictions first): instance levels beyond the first are expensive; the pipeline's graph flags matter even at one level.** One triangle, one instance per level. Each level from 2 on adds about 2,150 to 2,350 cycles to a warp's trace and 10 to 11.5 cycles per ray per SM at saturation. Rotating transforms cost the same as identity. A one level scene in a pipeline built for any graph is about 1,100 cycles slower at one warp than with the single level flag, with equal throughput. Tracing a bare triangle structure is no faster than tracing it through one instance. File model/next4/instances.md.
+
+560. **2026-12-04, triton GPU 1 (predictions first): the kNN rehost with a 16 entry heap in registers matches our program's heaps list for list, every round and every query (uniform 262,144 and Porto, ray along +x).** The branch free insert (masks from an integer subtract and shift, then selects; FSET writes 1.0 and cannot make the mask, caught in stage 0) runs inside the unchanged traversal loop. File model/results_knn23.md.
+
+561. **2026-12-04, triton GPU 1 (predictions first): search launches of the kNN rehost are 10.7 (uniform) and 3.0 (Porto) times faster than our program and 2.7 and 2.1 times faster than its register heap form, warm.** Tree builds and our host built point table are excluded, so this compares search kernels only.
+
+562. **2026-12-04, triton GPU 1: breakdown of the kNN rehost by builds with parts removed: traversal is 75 and 23 percent of our launch time, load and distance 15 and 31, heap insert 10 and 46 (uniform, Porto).** BITTU session counts equal the kernel's own; on Porto only 3 to 11 of 32 lanes work in a session in most rounds, so a warp waits on its longest candidate run.
+

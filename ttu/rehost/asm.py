@@ -81,6 +81,16 @@ def ffma(rd, ra, rb, rc, pg=None, stall=6):
     return _b('ffma__RRR_RRR', {'Rd': R(rd), 'Ra': R(ra), 'Rb': R(rb), 'Rc': R(rc)}, pg, stall)
 
 
+def isub(rd, ra, rb, pg=None, stall=1):
+    """IADD3 Rd, Ra, -Rb, RZ  (Rd = Ra - Rb)."""
+    return _b('iadd3_noimm__RRR_RRR', {'Rd': R(rd), 'Ra': R(ra), 'Rb': R(rb), 'Rc': 'RZ', 'Sb_negate': 1}, pg, stall)
+
+
+def sar_s32(rd, ra, imm, pg=None, stall=1):
+    """SHF.R.S32.HI Rd, RZ, imm, Ra  (Rd = Ra >> imm, arithmetic)."""
+    return _b('shf__RuIR_RIR', {'Rd': R(rd), 'Ra': 'RZ', 'Rc': R(ra), 'Ra_offset': imm, 'memdesc': 1, 'relu': 0, 'sz': 2, 'ftz': 1}, pg, stall)
+
+
 # comparison codes (icmp / fcomp)
 ICMP = {'LT': 1, 'EQ': 2, 'LE': 3, 'GT': 4, 'NE': 5, 'GE': 6}
 

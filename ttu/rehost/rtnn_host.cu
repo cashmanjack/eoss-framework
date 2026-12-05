@@ -5,6 +5,7 @@
 // inline distance test. Gate: per query the neighbour count and set equal in ours, OptiX and a CPU grid search with the same float expression.
 //   inject (stage 0 builds, --rounds 1): each lane gets a fake candidate answer (tag, hit flag, pointer to a record) in its input image; the TTU group is NOPs.
 // The patched kernel runs only through ttu/rehost/rtnn_run.py (check_seq marker, idle GPU, timeout).
+#include <cfloat>
 #include <cuda_runtime.h>
 #include <optix.h>
 #include <optix_function_table_definition.h>
@@ -63,7 +64,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -78,6 +79,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--dump-lists") && a + 1 < argc) dump_lists = argv[++a];   // per query: [ours count][ours ids][OptiX count][OptiX ids], sorted (private raw file)
         else if (!strcmp(argv[a], "--knn-tree")) knn_tree = true;   // build flags of our kNN program (allow update, prefer fast trace), so that the tree is the one it builds
         else if (!strcmp(argv[a], "--dir-x")) dir_x = true;   // our ray along +x as our kNN program's (the reference module must match: rtnn_dev.cu -DDIRX)
+        else if (!strcmp(argv[a], "--knn") && a + 1 < argc) knn_kind = argv[++a];   // build_rtnn.py --knn: full (16 entry heap), dist (distance, no insert), none (no inner loop); with --test-r2
+        else if (!strcmp(argv[a], "--dump-heap") && a + 1 < argc) dump_heap = argv[++a];   // per query 35 words: offered count, sessions, rounds left, 16 ids, 16 distances (private raw file)
         else if (!strcmp(argv[a], "--prelaunch")) prelaunch = true;   // one warp (32 query) launch of our kernel before our first timed launch
         else if (!strcmp(argv[a], "--optix-only")) optix_only = true;
         else if (!strcmp(argv[a], "--stats-only")) stats_only = true;
@@ -119,6 +122,7 @@ int main(int argc, char **argv)
     if (pts_file) { FILE *pf = fopen(pts_file, "w"); for (auto &p : P) fprintf(pf, "%.9g,%.9g,%.9g\n", p.x, p.y, p.z); fclose(pf); }
     const bool have_cl = TOTAL <= 16384;   // the OptiX candidate log is kept for small launches only
     const float r2 = test_r2 > 0.f ? test_r2 : r * r;
+    if (knn_kind && (!compact || !(test_r2 > 0.f))) { fprintf(stderr, "--knn: with --compact and --test-r2\n"); return 2; }
     if (test_r2 > 0.f && !nocpu && mode != "inject") { fprintf(stderr, "--test-r2: with --nocpu (the CPU grid reference assumes r2 = r * r)\n"); return 2; }
     float4 *dP = dalloc_lo32<float4>(npts), *dQ; CK(cudaMalloc((void **)&dQ, (size_t)TOTAL * sizeof(float4)));
     CK(cudaMemcpy(dP, P.data(), npts * sizeof(float4), cudaMemcpyHostToDevice)); CK(cudaMemcpy(dQ, Q.data(), (size_t)TOTAL * sizeof(float4), cudaMemcpyHostToDevice));
@@ -349,6 +353,29 @@ int main(int argc, char **argv)
             if (ses[i] != (unsigned)inject_rounds) ++unfinished;
         } else { cpu = cpu_nbrs(i, &ambiguous); }
         expv[i] = cpu;
+        if (knn_kind) {   // the reference heap: a CPU insert of the candidates in OptiX's call order (as the any hit program: accept if d < worst, place after equal distances)
+            const unsigned *O = &outv[(size_t)i * OW]; const bool ocap_k = onbr[(size_t)i * S] > cap; capped += ocap_k; ++checked; maxnb = std::max(maxnb, onbr[(size_t)i * S]);
+            const std::vector<unsigned> cand = mode == "inject" ? cpu : ox;
+            if (dump_heap) { static FILE *hf = nullptr; if (!hf) { hf = fopen(dump_heap, "wbx"); if (!hf) { fprintf(stderr, "cannot create %s\n", dump_heap); return 2; } } fwrite(O, 4, 35, hf); if (i + 1 == TOTAL) fclose(hf); }
+            const unsigned left_w = O[2]; unfinished += mode == "inject" ? (O[1] != (unsigned)inject_rounds) : (left_w == 0);
+            if (ocap_k && mode != "inject") continue;   // the reference list was cut: not checked here (counted in capped_queries)
+            const unsigned want_n = !strcmp(knn_kind, "none") ? 0u : (unsigned)cand.size();
+            bool ok = O[0] == want_n;
+            if (!strcmp(knn_kind, "full")) {
+                auto dist = [&](unsigned pp) { const float4 p = P[pp], q = Q[i]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; return fmaf(dz, dz, fmaf(dy, dy, dx * dx)); };
+                std::vector<std::pair<float, unsigned>> h(16, {FLT_MAX, 0xffffffffu});
+                for (unsigned pp : cand) { const float d = dist(pp); if (d < h[15].first) { int k = 15; while (k > 0 && h[k - 1].first > d) { h[k] = h[k - 1]; --k; } h[k] = {d, pp}; } }
+                std::vector<std::pair<unsigned, unsigned>> mine, ref; const float last = h[15].first;
+                for (int k = 0; k < 16; ++k) {
+                    const unsigned id = O[3 + k], db = O[19 + k]; ok &= db == fbits(h[k].first);
+                    if (id != 0xffffffffu) ok &= id < (unsigned)npts && fbits(dist(id)) == db;
+                    if (bitsf(db) < last) mine.push_back({db, id}); if (h[k].first < last) ref.push_back({fbits(h[k].first), h[k].second});
+                }
+                std::sort(mine.begin(), mine.end()); std::sort(ref.begin(), ref.end()); ok &= mine == ref;   // below the 16th distance the ids must agree; at it any of the tied points
+            }
+            if (!ok) { ++bad_ours_cpu; if (mode != "inject") ++bad_ours_optix; if (first_bad < 0) { first_bad = i; printf("knn bad lane %u: count %u want %u, first ids %u %u %u d %g %g\n", i, O[0], want_n, O[3], O[4], O[5], bitsf(O[19]), bitsf(O[20])); } }
+            continue;
+        }
         const bool ocap = onbr[(size_t)i * S] > cap; maxnb = std::max(maxnb, onbr[(size_t)i * S]); capped += ocap; ++checked; if (nocpu && ocap && mode != "inject") cpu.resize(onbr[(size_t)i * S]);   // the CPU stand in carries OptiX's full count
         std::vector<unsigned> a = ours, b = ox, c = cpu; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); std::sort(c.begin(), c.end());
         if (dump_lists) { static FILE *df = nullptr; if (!df) { df = fopen(dump_lists, "wbx"); if (!df) { fprintf(stderr, "cannot create %s\n", dump_lists); return 2; } } const unsigned na = (unsigned)a.size(), nb = (unsigned)b.size(); fwrite(&na, 4, 1, df); fwrite(a.data(), 4, na, df); fwrite(&nb, 4, 1, df); fwrite(b.data(), 4, nb, df); if (i + 1 == TOTAL) fclose(df); }
