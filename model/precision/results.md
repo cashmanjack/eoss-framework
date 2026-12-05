@@ -6,7 +6,7 @@ No false negative: every ray or point that exactly hits the quantized box was ac
 How far outside the box is still accepted, in cells of the node's 8 bit grid (largest accepted):
 | ray | slack in cells |
 |---|---|
-| point (zero length) | about 1/256 (next offset tried, between 1/340 and 1/170, is rejected); 0 where float32 cannot express so small a step |
+| point (zero length) | largest accepted 1/256 (38 of 48 scenes; the other 10 accepted nothing outside). Not a sharp edge: in 29 scenes some points were rejected at an offset where others were accepted, and 7 rejected a point at about 1/340 |
 | axis aligned passing the face, origin 1 or 256 cells away | about 1/256 |
 | same, origin 65,536 cells away | 1/64 |
 | same, origin 2^24 cells away | 4 to 8 |
