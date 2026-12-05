@@ -1,0 +1,260 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v210",
+ "step": "predict",
+ "ts": "20261205T121428",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "sm": 142,
+ "clk": 2500000000.0,
+ "repo_head": "e784fc8",
+ "rule_sha12": "44d713046ae1",
+ "frozen_files_checked": 8,
+ "tool_sha12": "e014e8f3bad6",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "rtnn_builds": {
+  "real K 50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "stub K 50": {
+   "binary_sha12": "9eb178e8aaf8",
+   "device_sources": {
+    "geometry.cu": "c6b90c125a1d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "N": 1000000,
+ "calibration_file": "model/blind/dry_run_porto1m_v210/calibration_20261205T121252.json",
+ "calibration_commit": "e317ad4",
+ "ks": [
+  50
+ ],
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "version": "PRIMARY v1-S (+ secondary uncalibrated v1 for RTNN, + relative rows)",
+ "rtnn": {
+  "50": {
+   "radius": 0.00527082785,
+   "d_S": -1.01102,
+   "primary_ms": 1.06656,
+   "thr_ms": 1.06656,
+   "chain_ms": 0.245134,
+   "mean_q": 69.0743,
+   "secondary_uncalibrated_ms": 1.26328,
+   "R3_unsorted_over_sorted": 1.00653,
+   "R3_features": {
+    "sorted": {
+     "q": 30317.4,
+     "miss_cycles": 1420.69,
+     "cycles_per_query": 169497.0,
+     "S1": 4504.88,
+     "measured_rays": 354432,
+     "one_window": false,
+     "nodes": 484.964,
+     "leaf_slots": 4947.35,
+     "exact_candidates": 27993.1,
+     "reuse_total": 214171774,
+     "reuse_cold": 974706
+    },
+    "unsorted": {
+     "q": 30317.4,
+     "miss_cycles": 2193.78,
+     "cycles_per_query": 170603.0,
+     "S1": 3296.98,
+     "measured_rays": 354432,
+     "one_window": false,
+     "nodes": 484.964,
+     "leaf_slots": 4947.35,
+     "exact_candidates": 27993.1,
+     "reuse_total": 156745699,
+     "reuse_cold": 909086
+    }
+   }
+  }
+ },
+ "trueknn": {
+  "primary_ms": 2373.91,
+  "rounds": [
+   {
+    "radius": 9e-06,
+    "active": 1000000,
+    "hits": 2566640.0,
+    "callback_ms": 0.676245,
+    "chain_ms": 0.19256
+   },
+   {
+    "radius": 1.8e-05,
+    "active": 989124,
+    "hits": 6591780.0,
+    "callback_ms": 1.73677,
+    "chain_ms": 0.35032
+   },
+   {
+    "radius": 3.6e-05,
+    "active": 894689,
+    "hits": 12623300.0,
+    "callback_ms": 3.32592,
+    "chain_ms": 0.42224
+   },
+   {
+    "radius": 7.2e-05,
+    "active": 623246,
+    "hits": 13552500.0,
+    "callback_ms": 3.57075,
+    "chain_ms": 0.70064
+   },
+   {
+    "radius": 0.000144,
+    "active": 300395,
+    "hits": 7307880.0,
+    "callback_ms": 1.92544,
+    "chain_ms": 1.5776
+   },
+   {
+    "radius": 0.000288,
+    "active": 142944,
+    "hits": 3678940.0,
+    "callback_ms": 0.96931,
+    "chain_ms": 2.41512
+   },
+   {
+    "radius": 0.000576,
+    "active": 74127,
+    "hits": 2133640.0,
+    "callback_ms": 0.562162,
+    "chain_ms": 10.9202
+   },
+   {
+    "radius": 0.001152,
+    "active": 40919,
+    "hits": 1439810.0,
+    "callback_ms": 0.379353,
+    "chain_ms": 7.9344
+   },
+   {
+    "radius": 0.002304,
+    "active": 21999,
+    "hits": 702631.0,
+    "callback_ms": 0.185126,
+    "chain_ms": 5.0112
+   },
+   {
+    "radius": 0.004608,
+    "active": 11098,
+    "hits": 377089.0,
+    "callback_ms": 0.0993536,
+    "chain_ms": 14.8039
+   },
+   {
+    "radius": 0.009216,
+    "active": 6202,
+    "hits": 182933.0,
+    "callback_ms": 0.0481983,
+    "chain_ms": 9.79736
+   },
+   {
+    "radius": 0.018432,
+    "active": 3263,
+    "hits": 103737.0,
+    "callback_ms": 0.0273321,
+    "chain_ms": 1.50568
+   },
+   {
+    "radius": 0.036864,
+    "active": 1039,
+    "hits": 37710.0,
+    "callback_ms": 0.00993565,
+    "chain_ms": 1.61472
+   },
+   {
+    "radius": 0.073728,
+    "active": 225,
+    "hits": 9131.0,
+    "callback_ms": 0.00240579,
+    "chain_ms": 0.41296
+   },
+   {
+    "radius": 0.147456,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.63475e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 0.294912,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.63475e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 0.589824,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.63475e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 1.17965,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.63475e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 2.3593,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.63475e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 4.71859,
+    "active": 1,
+    "hits": 994935.0,
+    "callback_ms": 0.262141,
+    "chain_ms": 2308.25
+   }
+  ],
+  "cpc": 806.216,
+  "k": 16
+ },
+ "arkade": {
+  "primary_ms": 301.083,
+  "A_ms": 301.083,
+  "B_ms": 163.193,
+  "radius": 0.009216,
+  "mean_candidates": 84859.5,
+  "R1_pinned_over_device": 1.00438,
+  "result_MB": 4.0
+ },
+ "relative": {
+  "R2_kNN_register_heap_speedup": 3.57,
+  "R1_pinned_over_device": 1.00438,
+  "R3_rtnn_unsorted_over_sorted": {
+   "50": 1.00653
+  }
+ }
+}
