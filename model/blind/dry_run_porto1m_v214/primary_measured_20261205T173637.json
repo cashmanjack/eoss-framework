@@ -1,0 +1,1035 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v214",
+ "step": "measure",
+ "ts": "20261205T173637",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "sm": 142,
+ "clk": 2500000000.0,
+ "repo_head": "b38c3ae",
+ "rule_sha12": "5028330402ed",
+ "frozen_files_checked": 8,
+ "tool_sha12": "943aa5e3f288",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "rtnn_builds": {
+  "real K 50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "stub K 50": {
+   "binary_sha12": "9eb178e8aaf8",
+   "device_sources": {
+    "geometry.cu": "c6b90c125a1d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "cal K 50": {
+   "binary_sha12": "2d84ab9652c1",
+   "device_sources": {
+    "geometry.cu": "977633f098c4",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "v2_predictions": {
+  "file": "model/blind/dry_run_porto1m_v214/v2_predictions_20261205T165340.json",
+  "commit": "b4dea47"
+ },
+ "v3_predictions": {
+  "file": "model/blind/dry_run_porto1m_v214/v3_predictions_20261205T165236.json",
+  "commit": "a34d510"
+ },
+ "N": 1000000,
+ "predictions_file": "model/blind/dry_run_porto1m_v214/primary_predictions_20261205T165546.json",
+ "predictions_commit": "6dd1b24",
+ "calibration_commit": "23e7af9",
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "rtnn": {
+  "50": {
+   "load_check": {
+    "sorted": {
+     "points": 1000000,
+     "queries": 1000000,
+     "all_equal": true
+    },
+    "unsorted": {
+     "points": 1000000,
+     "queries": 1000000,
+     "all_equal": true
+    }
+   },
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.8383,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 17,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2670,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 17.1318,
+     "kernel_ms": 16.4984
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.8415,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 17,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2670,
+      "median": 2670,
+      "max": 2670,
+      "frac_at_least_2400": 0.824,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "search_ms": 15.869,
+     "kernel_ms": 15.2214
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.8413,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 17,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2610,
+      "median": 2610,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2340,
+      2325
+     ],
+     "search_ms": 16.1438,
+     "kernel_ms": 15.5075
+    }
+   ],
+   "median_ms": 16.1438,
+   "full_clock": true,
+   "below_full_clock": 0,
+   "kernel_sorted_ms": 15.5075,
+   "unsorted_runs": [
+    {
+     "rc": 0,
+     "wall_s": 0.7453,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.8,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "search_ms": 44.485,
+     "kernel_ms": 33.791
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7437,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.933,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 44.4328,
+     "kernel_ms": 33.8809
+    },
+    {
+     "rc": 0,
+     "wall_s": 0.7481,
+     "stderr": "\tTotal GPUs visible: 1\n\tUsing [0]: NVIDIA RTX 6000 Ada Generation\n\tMemory: 11.5958 GB\n",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 15,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2580,
+      "median": 2580,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "search_ms": 44.3212,
+     "kernel_ms": 33.7992
+    }
+   ],
+   "kernel_unsorted_ms": 33.7992
+  }
+ },
+ "trueknn": {
+  "runs": [
+   {
+    "rc": 0,
+    "wall_s": 1.7653,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 35,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2655,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "attempts": 2,
+    "rejected_clocks": [
+     2325
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 7.62939e-06,
+      "gt_span_ms": 2.2211,
+      "f0_cycles": 8632250984.0,
+      "f0_calls": 317187.0
+     },
+     {
+      "round": 2,
+      "radius": 1.52588e-05,
+      "gt_span_ms": 2.8334,
+      "f0_cycles": 10791098422.0,
+      "f0_calls": 982242.0
+     },
+     {
+      "round": 3,
+      "radius": 3.05176e-05,
+      "gt_span_ms": 4.266,
+      "f0_cycles": 17699370553.0,
+      "f0_calls": 2185566.0
+     },
+     {
+      "round": 4,
+      "radius": 6.10351e-05,
+      "gt_span_ms": 3.8226,
+      "f0_cycles": 16058831908.0,
+      "f0_calls": 2194423.0
+     },
+     {
+      "round": 5,
+      "radius": 0.00012207,
+      "gt_span_ms": 3.0874,
+      "f0_cycles": 10293182231.0,
+      "f0_calls": 2200589.0
+     },
+     {
+      "round": 6,
+      "radius": 0.00024414,
+      "gt_span_ms": 3.0833,
+      "f0_cycles": 6156560119.0,
+      "f0_calls": 1707992.0
+     },
+     {
+      "round": 7,
+      "radius": 0.000488281,
+      "gt_span_ms": 6.5628,
+      "f0_cycles": 3924845990.0,
+      "f0_calls": 1056708.0
+     },
+     {
+      "round": 8,
+      "radius": 0.000976562,
+      "gt_span_ms": 10.3496,
+      "f0_cycles": 3531510087.0,
+      "f0_calls": 816251.0
+     },
+     {
+      "round": 9,
+      "radius": 0.00195312,
+      "gt_span_ms": 5.8737,
+      "f0_cycles": 2715439037.0,
+      "f0_calls": 307279.0
+     },
+     {
+      "round": 10,
+      "radius": 0.00390625,
+      "gt_span_ms": 5.6453,
+      "f0_cycles": 1636302824.0,
+      "f0_calls": 136633.0
+     },
+     {
+      "round": 11,
+      "radius": 0.0078125,
+      "gt_span_ms": 12.2481,
+      "f0_cycles": 718703911.0,
+      "f0_calls": 72699.0
+     },
+     {
+      "round": 12,
+      "radius": 0.015625,
+      "gt_span_ms": 1.9773,
+      "f0_cycles": 272613829.0,
+      "f0_calls": 17615.0
+     },
+     {
+      "round": 13,
+      "radius": 0.03125,
+      "gt_span_ms": 1.9702,
+      "f0_cycles": 127805674.0,
+      "f0_calls": 8600.0
+     },
+     {
+      "round": 14,
+      "radius": 0.0625,
+      "gt_span_ms": 2.5375,
+      "f0_cycles": 34458889.0,
+      "f0_calls": 2143.0
+     },
+     {
+      "round": 15,
+      "radius": 0.125,
+      "gt_span_ms": 1.0619,
+      "f0_cycles": 636184.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 16,
+      "radius": 0.25,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 559364.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 17,
+      "radius": 0.5,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 575749.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 18,
+      "radius": 0.999999,
+      "gt_span_ms": 1.0619,
+      "f0_cycles": 622699.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 19,
+      "radius": 2.0,
+      "gt_span_ms": 1.0598,
+      "f0_cycles": 490893.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 20,
+      "radius": 4.0,
+      "gt_span_ms": 2.4361,
+      "f0_cycles": 3110414.0,
+      "f0_calls": 885.0
+     }
+    ],
+    "gt_span_sum_ms": 74.21979999999998,
+    "f0_cycles_sum": 82598969761.0,
+    "rounds_n": 20
+   },
+   {
+    "rc": 0,
+    "wall_s": 1.7599,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 35,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2655,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 0.943,
+     "full_clock": true
+    },
+    "attempts": 3,
+    "rejected_clocks": [
+     2325,
+     2325
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 7.62939e-06,
+      "gt_span_ms": 2.2395,
+      "f0_cycles": 8658664823.0,
+      "f0_calls": 317187.0
+     },
+     {
+      "round": 2,
+      "radius": 1.52588e-05,
+      "gt_span_ms": 2.8375,
+      "f0_cycles": 10759451787.0,
+      "f0_calls": 982242.0
+     },
+     {
+      "round": 3,
+      "radius": 3.05176e-05,
+      "gt_span_ms": 4.2793,
+      "f0_cycles": 17632807765.0,
+      "f0_calls": 2185566.0
+     },
+     {
+      "round": 4,
+      "radius": 6.10351e-05,
+      "gt_span_ms": 3.8083,
+      "f0_cycles": 16017090438.0,
+      "f0_calls": 2194423.0
+     },
+     {
+      "round": 5,
+      "radius": 0.00012207,
+      "gt_span_ms": 3.0915,
+      "f0_cycles": 10275974936.0,
+      "f0_calls": 2200589.0
+     },
+     {
+      "round": 6,
+      "radius": 0.00024414,
+      "gt_span_ms": 3.0659,
+      "f0_cycles": 6161519832.0,
+      "f0_calls": 1707992.0
+     },
+     {
+      "round": 7,
+      "radius": 0.000488281,
+      "gt_span_ms": 6.4246,
+      "f0_cycles": 3943237874.0,
+      "f0_calls": 1056708.0
+     },
+     {
+      "round": 8,
+      "radius": 0.000976562,
+      "gt_span_ms": 10.3127,
+      "f0_cycles": 3516220172.0,
+      "f0_calls": 816251.0
+     },
+     {
+      "round": 9,
+      "radius": 0.00195312,
+      "gt_span_ms": 5.8225,
+      "f0_cycles": 2689001916.0,
+      "f0_calls": 307279.0
+     },
+     {
+      "round": 10,
+      "radius": 0.00390625,
+      "gt_span_ms": 5.6576,
+      "f0_cycles": 1645360138.0,
+      "f0_calls": 136633.0
+     },
+     {
+      "round": 11,
+      "radius": 0.0078125,
+      "gt_span_ms": 12.0627,
+      "f0_cycles": 715440023.0,
+      "f0_calls": 72699.0
+     },
+     {
+      "round": 12,
+      "radius": 0.015625,
+      "gt_span_ms": 1.9589,
+      "f0_cycles": 272810953.0,
+      "f0_calls": 17615.0
+     },
+     {
+      "round": 13,
+      "radius": 0.03125,
+      "gt_span_ms": 1.9712,
+      "f0_cycles": 128344883.0,
+      "f0_calls": 8600.0
+     },
+     {
+      "round": 14,
+      "radius": 0.0625,
+      "gt_span_ms": 2.5313,
+      "f0_cycles": 34238543.0,
+      "f0_calls": 2143.0
+     },
+     {
+      "round": 15,
+      "radius": 0.125,
+      "gt_span_ms": 1.0578,
+      "f0_cycles": 579036.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 16,
+      "radius": 0.25,
+      "gt_span_ms": 1.0598,
+      "f0_cycles": 641538.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 17,
+      "radius": 0.5,
+      "gt_span_ms": 1.065,
+      "f0_cycles": 627544.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 18,
+      "radius": 0.999999,
+      "gt_span_ms": 1.0598,
+      "f0_cycles": 483550.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 19,
+      "radius": 2.0,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 645558.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 20,
+      "radius": 4.0,
+      "gt_span_ms": 2.4474,
+      "f0_cycles": 3256189.0,
+      "f0_calls": 885.0
+     }
+    ],
+    "gt_span_sum_ms": 73.8142,
+    "f0_cycles_sum": 82456397498.0,
+    "rounds_n": 20
+   },
+   {
+    "rc": 0,
+    "wall_s": 1.765,
+    "stderr": "",
+    "warmup": "warm 2000 ms on 142 SMs: no error",
+    "clock": {
+     "n": 35,
+     "max_sm_mhz_gpu": 3105,
+     "min_after_start": 2640,
+     "median": 2655,
+     "max": 2655,
+     "frac_at_least_2400": 1.0,
+     "full_clock": true
+    },
+    "attempts": 1,
+    "rejected_clocks": [],
+    "rounds": [
+     {
+      "round": 1,
+      "radius": 7.62939e-06,
+      "gt_span_ms": 2.2149,
+      "f0_cycles": 8621880184.0,
+      "f0_calls": 317187.0
+     },
+     {
+      "round": 2,
+      "radius": 1.52588e-05,
+      "gt_span_ms": 2.8252,
+      "f0_cycles": 10747259963.0,
+      "f0_calls": 982242.0
+     },
+     {
+      "round": 3,
+      "radius": 3.05176e-05,
+      "gt_span_ms": 4.2414,
+      "f0_cycles": 17637703462.0,
+      "f0_calls": 2185566.0
+     },
+     {
+      "round": 4,
+      "radius": 6.10351e-05,
+      "gt_span_ms": 3.799,
+      "f0_cycles": 16045630311.0,
+      "f0_calls": 2194423.0
+     },
+     {
+      "round": 5,
+      "radius": 0.00012207,
+      "gt_span_ms": 3.0771,
+      "f0_cycles": 10275677978.0,
+      "f0_calls": 2200589.0
+     },
+     {
+      "round": 6,
+      "radius": 0.00024414,
+      "gt_span_ms": 3.0669,
+      "f0_cycles": 6162693919.0,
+      "f0_calls": 1707992.0
+     },
+     {
+      "round": 7,
+      "radius": 0.000488281,
+      "gt_span_ms": 6.4963,
+      "f0_cycles": 3908193981.0,
+      "f0_calls": 1056708.0
+     },
+     {
+      "round": 8,
+      "radius": 0.000976562,
+      "gt_span_ms": 10.5185,
+      "f0_cycles": 3600425633.0,
+      "f0_calls": 816251.0
+     },
+     {
+      "round": 9,
+      "radius": 0.00195312,
+      "gt_span_ms": 5.6914,
+      "f0_cycles": 2683733795.0,
+      "f0_calls": 307279.0
+     },
+     {
+      "round": 10,
+      "radius": 0.00390625,
+      "gt_span_ms": 5.6986,
+      "f0_cycles": 1632405012.0,
+      "f0_calls": 136633.0
+     },
+     {
+      "round": 11,
+      "radius": 0.0078125,
+      "gt_span_ms": 12.0719,
+      "f0_cycles": 716103010.0,
+      "f0_calls": 72699.0
+     },
+     {
+      "round": 12,
+      "radius": 0.015625,
+      "gt_span_ms": 1.963,
+      "f0_cycles": 273061035.0,
+      "f0_calls": 17615.0
+     },
+     {
+      "round": 13,
+      "radius": 0.03125,
+      "gt_span_ms": 1.9692,
+      "f0_cycles": 128067808.0,
+      "f0_calls": 8600.0
+     },
+     {
+      "round": 14,
+      "radius": 0.0625,
+      "gt_span_ms": 2.5395,
+      "f0_cycles": 34404385.0,
+      "f0_calls": 2143.0
+     },
+     {
+      "round": 15,
+      "radius": 0.125,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 619151.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 16,
+      "radius": 0.25,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 497627.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 17,
+      "radius": 0.5,
+      "gt_span_ms": 1.0609,
+      "f0_cycles": 615862.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 18,
+      "radius": 0.999999,
+      "gt_span_ms": 1.0598,
+      "f0_cycles": 522052.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 19,
+      "radius": 2.0,
+      "gt_span_ms": 1.0619,
+      "f0_cycles": 573186.0,
+      "f0_calls": 1.0
+     },
+     {
+      "round": 20,
+      "radius": 4.0,
+      "gt_span_ms": 2.4566,
+      "f0_cycles": 3121709.0,
+      "f0_calls": 885.0
+     }
+    ],
+    "gt_span_sum_ms": 73.9339,
+    "f0_cycles_sum": 82473190063.0,
+    "rounds_n": 20
+   }
+  ],
+  "median_ms": 73.9339,
+  "full_clock": true,
+  "below_full_clock": 0
+ },
+ "arkade": {
+  "device": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 1.7836,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2325,
+      2325
+     ],
+     "kernel_ms": 560.8359,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.797,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.944,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 564.1618,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.7814,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2490,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 1.0,
+      "full_clock": true
+     },
+     "attempts": 3,
+     "rejected_clocks": [
+      2325,
+      2325
+     ],
+     "kernel_ms": 560.4105,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 560.8359,
+   "full_clock": true,
+   "below_full_clock": 0
+  },
+  "pinned": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 1.7932,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.972,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 559.989,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.7837,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2655,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.944,
+      "full_clock": true
+     },
+     "attempts": 2,
+     "rejected_clocks": [
+      2325
+     ],
+     "kernel_ms": 561.1684,
+     "f0_cycles": null,
+     "f0_calls": null
+    },
+    {
+     "rc": 0,
+     "wall_s": 1.786,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 36,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2325,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.889,
+      "full_clock": false
+     },
+     "attempts": 4,
+     "rejected_clocks": [
+      2325,
+      2325,
+      2325
+     ],
+     "kernel_ms": 560.0092,
+     "f0_cycles": null,
+     "f0_calls": null
+    }
+   ],
+   "median_ms": 560.0092,
+   "full_clock": false,
+   "below_full_clock": 1
+  }
+ },
+ "knn": {
+  "builds": {
+   "make_sha12": "7261feb36c00",
+   "original": {
+    "variant": "fixedn",
+    "host_sha12": "ac1b514849c1",
+    "ptx_sha12": "04649326477f"
+   },
+   "register_heap": {
+    "variant": "fixedregn",
+    "host_sha12": "1636a9d64501",
+    "ptx_sha12": "9fb15c3f4597"
+   }
+  },
+  "r0": 7.62939e-06,
+  "original": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 4.1342,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 83,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2655,
+      "max": 2655,
+      "frac_at_least_2400": 0.976,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 440.253472,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 379.271552
+    },
+    {
+     "rc": 0,
+     "wall_s": 4.1019,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 82,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2655.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.988,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 440.136,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 379.02656
+    },
+    {
+     "rc": 0,
+     "wall_s": 4.1435,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 83,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2505,
+      "max": 2655,
+      "frac_at_least_2400": 0.976,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 450.553216,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 386.277856
+    }
+   ],
+   "rounds_used": [
+    21
+   ],
+   "median_beyond_15_ms": 379.271552,
+   "median_ms": 440.253472,
+   "full_clock": true,
+   "below_full_clock": 0
+  },
+  "register_heap": {
+   "runs": [
+    {
+     "rc": 0,
+     "wall_s": 4.1044,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 82,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2580.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.976,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 418.811904,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 386.13856
+    },
+    {
+     "rc": 0,
+     "wall_s": 4.1059,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 82,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2505.0,
+      "max": 2655,
+      "frac_at_least_2400": 0.976,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 418.52128,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 385.808864
+    },
+    {
+     "rc": 0,
+     "wall_s": 4.0593,
+     "stderr": "",
+     "warmup": "warm 2000 ms on 142 SMs: no error",
+     "clock": {
+      "n": 81,
+      "max_sm_mhz_gpu": 3105,
+      "min_after_start": 2505,
+      "median": 2505,
+      "max": 2655,
+      "frac_at_least_2400": 0.975,
+      "full_clock": true
+     },
+     "attempts": 1,
+     "rejected_clocks": [],
+     "launch_sum_ms": 419.441568,
+     "launches": 21,
+     "rounds": 21,
+     "left": 0,
+     "beyond_15_ms": 386.612128
+    }
+   ],
+   "rounds_used": [
+    21
+   ],
+   "median_beyond_15_ms": 386.13856,
+   "median_ms": 418.811904,
+   "full_clock": true,
+   "below_full_clock": 0
+  }
+ }
+}
