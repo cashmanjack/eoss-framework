@@ -20,3 +20,13 @@ Random rays: independent miss rays on the F538 soup (100,000 triangles), cycles 
 - C2: random rays: 4.5 to 6.5 cycles per node entered (F538, 4090: 5.53). (55 percent)
 The identical ray node price (0.56) is not rerun: its chains give at most 16 nodes, about 9 cycles per ray, under the loop kernel's floor of about 20.
 The leaf slot price of F625 (10 to 12) is not rerun: it needs candidates returned to the kernel, which this triangle loop kernel does not do.
+
+## Task 4: nothing stored per ray (written before any run of this build; check_seq passed)
+New build option --sumonly on the "same" kernel: per ray only the OR and AND of the three result words are accumulated; one 16 B record per lane after 255 rounds
+(the OR words, and OR ^ AND, which must be 0: every round gave the same words). One SM at 8, 13, 20 warps; miss rays on 4 and 16 triangles, one hit; then the sibling and two TPC pairs at 20 warps.
+- U1: one SM, 20 warps: 125 to 200 rays/us (the 16 B store of every ray cost something; ray loads and loop remain). (60 percent)
+- U2: 4 and 16 triangles within 5 percent. (65 percent)
+- U3: 13 and 20 warps within 5 percent. (70 percent)
+- U4: no run above 250 rays/us. (80 percent)
+- U5: sibling pair below 1.8. (60 percent)
+- U6: every record equals OptiX and has OR ^ AND = 0. (85 percent)

@@ -316,7 +316,7 @@ def cctl_loop_words(stage, ns):
 
 
 def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out=95, preclk=False, barnops=1,
-          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0):
+          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0, sumonly=False):
     global INPUTS, GROUP_LEN, _BRA_SM
     _BRA_SM = sm
     if emit:   # rehosting (Jack 2026-11-24): the group and the ISETP come from the EoSS encoder (ttu/rehost/emit_group.py), no dump is opened, no OptiX byte is read.
@@ -406,9 +406,10 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     HCOPY = [34, 35, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71]   # constant words the group's TTULDs overwrite: loaded once, restored from copies
     HKEEP = [54, 55, 90]                                 # constant words nothing overwrites: loaded once into their own registers
     CO = {}
+    SUM_OR, SUM_AND = (72, 73, 74), (75, 92, 93)      # --sumonly (R75 ends as the OR ^ AND word, the 4th word of the record)
     if hoist or coal:
         assert slim and loop and outer and remap, '--hoist/--coal: need the persistent loop kernel (--slim --remap --loop --outer)'
-        assert not lean and not smfilter, '--hoist/--coal: not with --lean or --smfilter'
+        assert not lean and (not smfilter or (regs and regs > 72)), "--hoist/--coal: not with --lean; with --smfilter only at --regs > 72 (the low copy registers are the filter registers)"
     if hoist and coal and not (regs and regs > 72):
         raise AssertionError('--hoist --coal needs --regs 96 (20 extra registers)')
     if hoist or coal:
@@ -455,6 +456,10 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         body.append(iadd3_imm(OC, 255, outer, 6))
         body.append(iadd3_imm(OS, 255, stride, 6))
         if coal: body.append(iadd3_imm(CO['R16'], 255, 16, 6))       # byte factor of the 16 byte records
+        if sumonly:   # --sumonly: OR (R72..R74) and AND (R75, R92, R93) of the three result words over all rounds
+            assert coal and hoist and same_record and regs == 96, '--sumonly: needs --coal --hoist --same-record --regs 96'
+            for r in SUM_OR: body.append(iadd3_imm(r, 255, 0, 6))
+            for r in SUM_AND: body.append(iadd3_imm(r, 255, 0xffffffff, 6))
         if hoist:   # constants loaded once, before the outer loop: the 12 the group overwrites into spare copy registers, the 3 nothing overwrites into their own
             body.append(imov_cbank(CP, 0x160, 11))
             body.append(imov_cbank(CP + 1, 0x164, 11))
@@ -738,7 +743,12 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
                          | ({GT_START, GT_START + 1, GT_END, GT_END + 1} if gtime else set()))
     else:
         outputs = [r for r in OUTPUTS if r <= max_out]
-    if coal:   # one 16 byte record per ray: hit word R3, primitive R44, t R45, rounds left; consecutive lanes write consecutive 16 byte records
+    if sumonly:   # nothing stored per ray: accumulate only (lop3 lut 0xfc = a | b, 0xc0 = a & b)
+        for o_, a_, src in zip(SUM_OR, SUM_AND, (3, 44, 45)):
+            body.append(lop3(o_, o_, phys(src), 255, 0xfc, 6))
+            body.append(lop3(a_, a_, phys(src), 255, 0xc0, 6))
+        outputs = []
+    elif coal:   # one 16 byte record per ray: hit word R3, primitive R44, t R45, rounds left; consecutive lanes write consecutive 16 byte records
         Q = CO['Q']
         for k, src in enumerate((phys(3), phys(44), phys(45), LCNT)):
             body.append(mov_reg(Q + k, src, 1))
@@ -760,7 +770,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     if outer and os.environ.get('OUTER_DBG'):   # diagnostic: slot 13 = R1 (record word index), slot 12 = R0
         body.append(field(field(stg[3], 32, 1), 40, 4 * 13, 24)); body.append(field(field(stg[3], 32, 0), 40, 4 * 12, 24))
     if outer:  # next record of this lane: wait until every store has read its registers (read barrier 5), then loop
-        n_st = 1 if coal else len(outputs) + 1
+        n_st = 0 if sumonly else (1 if coal else len(outputs) + 1)
         n_st += 2 if os.environ.get('OUTER_DBG') else 0
         for k in range(n_st):
             body[-1 - k] = ctrl.write_control(body[-1 - k], rd_bar=5)
@@ -770,6 +780,16 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         body.append(iadd3_imm(OC, OC, 0xffffffff, 6))
         body.append(lop3(0, OC, 255, 255, 0xfc, 13, pu=5))                        # P5 = rounds left
         body.append(bra_back(5, 7, (outer_at - (len(body) + 1)) * 16))             # @P5 BRA L0
+    if sumonly:   # after the last round: one 16 byte record per lane: the three OR words and (OR ^ AND) of all three (0 = every round gave the same words)
+        Q = CO['Q']
+        (o0, o1, o2), (a0, a1, a2) = SUM_OR, SUM_AND
+        st128 = (W(field(field(stg[3], 24, CO['O2']), 32, Q)) & ~(0xffffff << 40)) | (1 << 74)
+        body.append(lop3(a0, o0, a0, 255, 0x3c, 6))                    # a0 = o0 ^ a0   (Q + 3 = R75 = a0)
+        body.append(lop3(a0, o1, a1, a0, 0xbe, 6))                     # a0 |= o1 ^ a1
+        body.append(lop3(a0, o2, a2, a0, 0xbe, 6))                     # a0 |= o2 ^ a2
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=6))
+        body.append(B(st128))
+        body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))
     assert low12(orig[ex[0] + 1]) == 0x947, 'expected BRA self after EXIT'
     body += [orig[ex[0]], orig[ex[0] + 1]]            # EXIT, BRA self
     bpath = None
@@ -822,7 +842,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     for (off, _), b in zip(ins, body):
         p.data[off:off + 16] = b
     if regs:
-        top = max([phys(r) for r in set(INPUTS) | set(outputs)] + [in_ptr + 1, 5] + ([CP + 1] if slim else []) + ([LCNT + 1] if loop else []) + ([CO['Q'] + 3, CO['O2'] + 1, CO['OG'], CO['R16']] if coal else []) + list(COPY.values()))
+        top = max([phys(r) for r in set(INPUTS) | set(outputs)] + [in_ptr + 1, 5] + ([CP + 1] if slim else []) + ([LCNT + 1] if loop else []) + ([CO['Q'] + 3, CO['O2'] + 1, CO['OG'], CO['R16']] if coal else []) + list(COPY.values()) + (list(SUM_OR + SUM_AND) if sumonly else []))
         assert regs % 8 == 0 and regs >= top + 3 and regs <= 255, 'declared count must be >= highest register + 3 (R%d)' % top
         old = set_regcount(p.data, sec[0][2], regs)
         assert old, 'register count field not found'
@@ -830,7 +850,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     p.save(out)
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
     top_reg = max([phys(r) for r in set(INPUTS) | set(outputs)] + [in_ptr + 1, 5] + ([LCNT + 1] if loop else []))
-    meta = {'stage': stage, 'remap': remap, 'regmap': P, 'top_reg': top_reg, 'clk': [phys(CLK_START), phys(CLK_END)], 'gt': [phys(GT_START), phys(GT_END)], 'twice': twice, 'sibling': sibling, 'ownfence': ownfence, 'ownccctl': ownccctl, 'delay': delay, 'stream': stream, 'sibccctl': sibccctl, 'sibccctl_bra': sibccctl_bra if sibccctl else None, 'bpath': bpath, 'thrash': thrash, 'sr133': sr133, 'dualgo': dualgo, 'sleepb': sleepb, 'alu': alu, 'slim': slim, 'loop': loop, 'group_len': GLEN, 'smfilter': smfilter, 'gtime': gtime, 'groups': groups, 'clock': clock, 'sync': sync, 'barnops': barnops if sync else 0, 'preclk': preclk, 'regs': regs, 'sha256': sha, 'section': sec[0][2], 'group_index': g0, 'lean': lean, 'hoist': hoist, 'coal': coal, 'outer': outer, 'outer_at': outer_at, 'stride': stride, 'same_record': same_record, 'cctl': cctl, 'ias': ias, 'lclock': lclock, 'l1t': l1t, 'prewarm': prewarm, 'sectors': sectors, 'bypass': bypass, 'decoy': decoy, 'bypass_first': bypass_first,
+    meta = {'stage': stage, 'sumonly': sumonly, 'remap': remap, 'regmap': P, 'top_reg': top_reg, 'clk': [phys(CLK_START), phys(CLK_END)], 'gt': [phys(GT_START), phys(GT_END)], 'twice': twice, 'sibling': sibling, 'ownfence': ownfence, 'ownccctl': ownccctl, 'delay': delay, 'stream': stream, 'sibccctl': sibccctl, 'sibccctl_bra': sibccctl_bra if sibccctl else None, 'bpath': bpath, 'thrash': thrash, 'sr133': sr133, 'dualgo': dualgo, 'sleepb': sleepb, 'alu': alu, 'slim': slim, 'loop': loop, 'group_len': GLEN, 'smfilter': smfilter, 'gtime': gtime, 'groups': groups, 'clock': clock, 'sync': sync, 'barnops': barnops if sync else 0, 'preclk': preclk, 'regs': regs, 'sha256': sha, 'section': sec[0][2], 'group_index': g0, 'lean': lean, 'hoist': hoist, 'coal': coal, 'outer': outer, 'outer_at': outer_at, 'stride': stride, 'same_record': same_record, 'cctl': cctl, 'ias': ias, 'lclock': lclock, 'l1t': l1t, 'prewarm': prewarm, 'sectors': sectors, 'bypass': bypass, 'decoy': decoy, 'bypass_first': bypass_first,
             'sm': sm, 'inputs': INPUTS, 'outputs': outputs, 'in_ptr': in_ptr}
     meta.update(cesar8=cesar8)
     if emit: meta['emit'] = True   # only emit builds carry the key: every older layout json stays byte identical
@@ -887,6 +907,7 @@ if __name__ == '__main__':
     a.add_argument('--lean-ld', action='store_true', help='only the L1 allocating ray loads of --lean (stores as the default build)')
     a.add_argument('--lean-st', action='store_true', help='only the 3 result words + rounds left of --lean (loads as the default build; host needs --lean)')
     a.add_argument('--hoist', action='store_true', help='ablation: constant input words loaded once before the outer loop (needs --loop --outer)')
+    a.add_argument('--sumonly', action='store_true', help='F643 follow up: nothing stored per ray; OR and AND of the result words over all rounds, one 16 byte record per lane at the end (--coal --hoist --same-record --regs 96; host --coal)')
     a.add_argument('--coal', action='store_true', help='ablation: one coalesced 16 byte STG.128 record per ray (host --coal)')
     a.add_argument('--lclock', action='store_true', help='HG_1 (with --slim --remap --loop, no --outer): clock64 before the first group and after the resume loop ended, stored to slots 16, 17 (start) and 18, 19 (end) of the lane record (host --lclock)')
     a.add_argument('--alu', type=int, default=0, help='Throughput_4: N dependent IADD3 (stall 15) after the group, before the wait')
@@ -902,4 +923,4 @@ if __name__ == '__main__':
     x = a.parse_args()
     if x.sm == 120 and x.dump.endswith('sm89_pipeline_fnaddr-0x14000.bin'): x.dump = os.path.join(HERE, '..', '..', '..', 'notes', 'setup4_sm120', 'dump_sm120_fn-0x20000_len0x20000.bin')
     build(x.stage, x.bin, None if x.emit else x.dump, x.out or '%s_s%d%s%s%s' % (x.bin, x.stage, 'c' if x.clock else '', 'b' if x.sync else '', 'r%d' % x.regs if x.regs else '') + ('m%d' % x.max_out if x.max_out != 95 else '') + ('p' if x.preclk else '') + ('n%d' % x.barnops if x.barnops != 8 else '') + ('t' if x.twice else '') + ('k' if x.compact_out else '') + ('f' if x.smfilter else '') + ('g' if x.gtime else '') + ('x' if x.remap else '') + ('h%d' % x.thrash if x.thrash else '') + ('q' if x.sr133 else '') + ('d' if x.dualgo else '') + ('z%d' % x.sleepb if x.sleepb else '') + ('a%d' % x.alu if x.alu else '') + ('l' if x.slim else '') + ('L%d' % x.loop if x.loop else '') + ('o%ds%d' % (x.outer, x.stride) if x.outer else '') + ('N' if x.lean else '') + ('Nl' if x.lean_ld else '') + ('Ns' if x.lean_st else '') + ('H' if x.hoist else '') + ('C' if x.coal else '') + ('I' if x.ias else '') + ('W%d' % x.prewarm if x.prewarm else '') + ('T%d' % x.l1t if x.l1t else '') + ('n' if x.l1t_nofirst else '') + ('S%d' % x.sectors if x.sectors != 1 else '') + ('Y' if x.bypass else '') + ('D' if x.decoy else '') + ('B' if x.bypass_first else '') + ('F' if x.ownfence else '') + ('K' if x.sibccctl else '') + ('O' if x.ownccctl else '') + ('e%d' % x.delay if x.delay else '') + ('M%d' % x.stream if x.stream else ''),
-          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns)
+          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns, sumonly=x.sumonly)
