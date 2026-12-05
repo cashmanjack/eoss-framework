@@ -40,7 +40,7 @@ extern "C" __global__ void ttu_one(const unsigned *in, unsigned *out)
     for (int k = 0; k < N; ++k) q[k] = r[k];
     if (t == 0xffffffffu) {   // never true: only adds instruction slots for the builder
 #pragma unroll
-        for (int k = 0; k < 160; ++k) asm volatile("nanosleep.u32 0;");
+        for (int k = 0; k < 520; ++k) asm volatile("nanosleep.u32 0;");
     }
 }
 

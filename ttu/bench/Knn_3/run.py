@@ -91,8 +91,11 @@ def written():
 
 
 # ---------------------------------------------------------------- our builds
+KNN4 = os.environ.get('KNN4', '') == '1'   # four candidates per lane per inner iteration (build_rtnn.py --knn4)
+
+
 def bdir(cap, what):
-    return '%s/full_c%d%s' % (TOP, cap, what)
+    return '%s/full%s_c%d%s' % (TOP, '4' if KNN4 else '', cap, what)
 
 
 def hopts(cap):
@@ -103,7 +106,7 @@ def build():
     for cap in CAPS:
         for what, stage, rounds in (('_s0', 0, 1), ('r5_s0', 0, 5), ('_s1', 1, 1000)):
             path = bdir(cap, what)
-            fl = ['--timing', '--fix', '3', '--sched', '--cap', str(cap), '--knn', 'full']
+            fl = ['--timing', '--fix', '3', '--sched', '--cap', str(cap), '--knn', 'full'] + (['--knn4'] if KNN4 else [])
             p = subprocess.run([O.VENV, O.RE + '/build_rtnn.py', '--stage', str(stage), '--bin', TOP + '/rtnn_host', '--out', path, '--rounds', str(rounds)] + fl, capture_output=True, text=True, env=O.ENV)
             if p.returncode: sys.exit(p.stdout + p.stderr)
             c = subprocess.run([O.VENV, O.S3 + '/check_seq.py', path], capture_output=True, text=True, env=O.ENV)
@@ -209,6 +212,47 @@ def timing():
     json.dump(out, open('%s/e2e_%s.json' % (RAW, O.stamp()), 'x'), indent=1)
 
 
+# ---------------------------------------------------------------- four candidates per lane (model/predictions_knn4.md)
+def with4(flag, f):
+    global KNN4
+    old, KNN4 = KNN4, flag
+    try: return f()
+    finally: KNN4 = old
+
+
+def cmp4():
+    """4 wide against the base, same host binary: every output word (offered count, sessions, rounds left, 16 ids, 16 distances) on a hit input of one warp, a far (miss) input and 4,096 hit queries."""
+    for case in ('one', 'miss', 'c1'):
+        res = {}
+        for flag in (False, True):
+            hf = '%s/vheap4_%d_%s_%s.bin' % (RAW, flag, case, O.stamp())
+            j = with4(flag, lambda: O.invoke(bdir(64, '_s1'), 'v4_%d_%s' % (flag, case), ['--mode', 'real', '--stats-only', '--dump-heap', hf] + hopts(64) + A.SMALL[case], tolerate=True))
+            if j['unfinished'] or j['bad_ours_vs_cpu']: sys.exit('STOP %s knn4=%s: %s' % (case, flag, j['bad_ours_vs_cpu']))
+            res[flag] = (np.fromfile(hf, np.uint32), j)
+        a, b = res[False][0], res[True][0]
+        print('%-4s 4 wide against base: output words %s, offered total %d, sessions %.3f / %.3f' % (case, 'equal' if np.array_equal(a, b) else 'DIFFER', int(a.reshape(-1, 35)[:, 0].sum()), res[False][1]['mean_sessions'], res[True][1]['mean_sessions']), flush=True)
+        if not np.array_equal(a, b): sys.exit('STOP 4 wide differs')
+
+
+def time4():
+    """Base and 4 wide end to end, back to back, two passes."""
+    subprocess.run(['nvcc', '-O2', '-arch=sm_89', '-o', TOP + '/warm', os.path.join(A.ROOT, 'ttu', 'bench', 'Base_1', 'warm.cu')], check=True, env=O.ENV, capture_output=True)
+    out = []
+    for ps in (1, 2):
+        for n in SETS:
+            for flag in (False, True):
+                warm()
+                j, ids, d = with4(flag, lambda: ours(n, REPS, [], 'e2e4_%d_%s' % (flag, n)))
+                rows = j['reps'][1:]; w = wrong(n, ids, d)
+                m = {k: st.median(x[k] for x in rows) for k in ['total'] + ROWS}
+                tot = [x['total'] for x in rows]
+                out.append(dict(session=ps, input=n, knn4=flag, wrong=w, left=max(x['left_active'] for x in j['reps']), reps=j['reps']))
+                print('pass %d %-7s %-6s wrong %d | total %.2f (%.2f to %.2f) | launch %.4f | table %.3f extra %.3f download %.3f other %.3f build %.3f' % (
+                    ps, n, '4 wide' if flag else 'base', w, m['total'], min(tot), max(tot), m['search_launch'], m['point_table'], m['extra_optix_launch'], m['download'], m['prep_upload'] + m['host'], m['tree_build']), flush=True)
+                if w or out[-1]['left']: sys.exit('STOP wrong')
+    json.dump(out, open('%s/e2e4_%s.json' % (RAW, O.stamp()), 'x'), indent=1)
+
+
 ROWS = ['tree_build', 'extra_optix_launch', 'point_table', 'prep_upload', 'search_launch', 'download', 'host']
 
 
@@ -272,4 +316,4 @@ def bits():
 
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    {'data': data, 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'report': report, 'bits': bits}[sys.argv[1]]()
+    {'data': data, 'written': written, 'build': build, 'gate': gate, 'variants': variants, 'first': first, 'time': timing, 'cmp4': cmp4, 'time4': time4, 'report': report, 'bits': bits}[sys.argv[1]]()

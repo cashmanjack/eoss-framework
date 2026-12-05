@@ -35,3 +35,21 @@ Against F565 for ours: uniform 26.56 to 10.48, Porto 90.72 to 32.97 (point table
 ## Predictions scored
 G1 HELD. G2 HELD. T1: uniform 0.04, predicted 0.1 to 1.0, MISSED (lower); Porto HELD. T2 HELD. T3: uniform HELD; Porto 7.03, predicted 1.5 to 4, MISSED. T4 HELD. T5 HELD in session 1; in session 2 Porto is 33.11,
 0.11 above the range. T6 HELD (largest difference 3.5 %).
+
+## Four candidates per lane per inner iteration (task 4; predictions_knn4.md)
+build_rtnn.py --knn4: each iteration loads up to 4 point table entries (each load and each insert guarded by its own validity predicate), computes the 4 distances, then runs the 4 inserts in table order. Same
+traversal group. New check_seq rules (loads, predicates, point registers). The kernel template grew (nanosleep padding 160 to 520) so that four inserts fit; base and 4 wide below share that host binary.
+Checks: check_seq and stage 0 for both builds (22 cases each); every output word (offered count, sessions, 16 ids, 16 distances) equal to the base on a one warp hit input (594 offered), a far input (1.00 sessions
+per query; it is still offered 2,424 points, so not a pure miss) and 4,096 hit queries (72,770 offered); first block of 128 queries; 0 wrong of 262,144 and 65,536. Session cycles were not compared (this build
+records none).
+
+Medians of 10 warm searches, ms; two passes, base then 4 wide:
+
+| | uniform base | uniform 4 wide | Porto base | Porto 4 wide |
+|---|---|---|---|---|
+| search launches, pass 1 / 2 | 1.341 / 1.350 | 1.382 / 1.387 | 4.241 / 4.259 | 4.136 / 4.142 |
+| total, pass 1 / 2 | 10.61 / 10.46 | 10.52 / 10.50 | 34.63 / 33.16 | 34.52 / 33.21 |
+
+Search launches: uniform 3 % slower, Porto 2.5 to 3 % faster. Totals do not change beyond run to run noise (Porto pass 1 had slow tree builds, 21.5 ms in both). Not adopted as the default. Why it gains so
+little is a reading of the code, not measured: the inserts stay serial and all four are issued even when their candidates are absent.
+H1 HELD. H2 HELD (1.03). H3 HELD (0.97). H4 HELD.
