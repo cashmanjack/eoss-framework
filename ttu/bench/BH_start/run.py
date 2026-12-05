@@ -20,6 +20,8 @@ def build():
     sub(h, 'int gpuDeviceID = 1;\nOWLContext context = owlContextCreate(&gpuDeviceID, 1);\nOWLModule module = owlModuleCreate(context, deviceCode_ptx);',
         'int gpuDeviceID = 1;\nstatic int bhA = (bhT("global_before_context"), 0);\nOWLContext context = owlContextCreate(&gpuDeviceID, 1);\nstatic int bhB = (bhT("context_made"), 0);\nOWLModule module = owlModuleCreate(context, deviceCode_ptx);\nstatic int bhC = (bhT("module_made"), 0);')
     sub(h, 'int main(int ac, char **av) {\n', 'int main(int ac, char **av) {\n  bhT("main");\n')
+    for i, g in enumerate(('vector<CustomRay> primaryLaunchRays(NUM_POINTS);', 'vector<CustomRay> orderedPrimaryLaunchRays(NUM_POINTS);', 'vector<float> computedForces(NUM_POINTS, 0.0f);', 'vector<float> cpuComputedForces(NUM_POINTS, 0.0f);')):
+        sub(h, g, 'static int bhG%da = (bhT("before_global_%d"), 0);\n%s\nstatic int bhG%db = (bhT("after_global_%d"), 0);' % (i, i, g, i, i))
     s = open(h).read(); open(h, 'w').write(T + '__attribute__((constructor(101))) static void bhFirst() { bhT("first_initializer"); }\n' + s)
     d = TOP + '/src/owl/DeviceContext.cpp'
     sub(d, '    cudaFree(0);\n', '    bhT("owl_enter");\n    cudaFree(0);\n    bhT("cuda_initialized");\n')
