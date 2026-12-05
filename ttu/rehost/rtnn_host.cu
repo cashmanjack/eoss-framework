@@ -77,7 +77,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false, oct = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
@@ -106,6 +106,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--load-q") && a + 1 < argc) load_q = argv[++a];   // queries from such a file: its first 32 x warps x blocks lines
         else if (!strcmp(argv[a], "--nocpu")) nocpu = true;   // no CPU grid reference (its cells hold too many points on clustered data): the gate is ours equal to OptiX
         else if (!strcmp(argv[a], "--quad")) quad = true;   // build_rtnn.py --quad (with --recpts --compact): point table padded by 3 entries, out record 72 words
+        else if (!strcmp(argv[a], "--oct")) quad = oct = true;   // build_rtnn.py --quad --width 8 (with --quad host layout): point table padded by 7 entries, out record cap + 12 words
         else if (!strcmp(argv[a], "--cap") && a + 1 < argc) cap = (unsigned)atoi(argv[++a]);   // build_rtnn.py --cap N: neighbour ids stored per query (ours and OptiX), with --compact
         else if (!strcmp(argv[a], "--sample") && a + 1 < argc) nsample = atoi(argv[++a]);   // kernel choice: one OptiX launch of N queries evenly spaced over the launch, candidates per query (needs the counting rtnn_dev.ptx)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
@@ -124,7 +125,7 @@ int main(int argc, char **argv)
     if (compact && (!recpts || trace || serial)) { fprintf(stderr, "--compact: with --recpts, no --trace, no --serial\n"); return 2; }
     if (quad && !compact) { fprintf(stderr, "--quad needs --compact\n"); return 2; }
     if (cap < 64 || (cap != 64 && (!compact && !optix_only))) { fprintf(stderr, "--cap: at least 64, with --compact\n"); return 2; }
-    const unsigned OW = cap + (quad ? 8 : 4);   // words per lane of a compact out record
+    const unsigned OW = cap + (oct ? 12 : quad ? 8 : 4);   // words per lane of a compact out record
     const size_t S = (size_t)cap + 1;           // words per query of the OptiX neighbour buffer
     if (warps < 1 || warps > 16 || blocks < 1 || blocks > 4096 || repeat < 1 || repeat > 100 || npts < 1 || (mode != "real" && mode != "inject")) { fprintf(stderr, "bad option value\n"); return 2; }
     const unsigned LANES = 32u * warps, TOTAL = LANES * blocks;
@@ -315,7 +316,7 @@ int main(int argc, char **argv)
         std::vector<unsigned> recs(nrec * 2);
         const unsigned long long recbase = mode == "inject" ? (unsigned long long)dr : (unsigned long long)gas + rec_off;
         CK(cudaMemcpy(recs.data(), (void *)recbase, nrec * 8, cudaMemcpyDeviceToHost));
-        std::vector<float4> T(nrec + (quad ? 3 : 0), make_float4(0.f, 0.f, 0.f, 0.f));   // --quad reads up to 3 entries past a run: never used (the kernel tests the run's count)
+        std::vector<float4> T(nrec + (oct ? 7 : quad ? 3 : 0), make_float4(0.f, 0.f, 0.f, 0.f));   // --quad reads up to 3 entries past a run: never used (the kernel tests the run's count)
         for (size_t j = 0; j < nrec; ++j) { const unsigned pr = recs[2 * j]; if (pr >= (unsigned)npts) { fprintf(stderr, "record %zu names primitive %u of %d\n", j, pr, npts); return 2; } T[j] = make_float4(P[pr].x, P[pr].y, P[pr].z, bitsf(pr)); }
         float4 *dT = dalloc_lo32<float4>(T.size()); CK(cudaMemcpy(dT, T.data(), T.size() * 16, cudaMemcpyHostToDevice));
         if ((recbase & 0xffffffffull) + nrec * 8 >= 0x100000000ull || ((unsigned long long)dT & 15)) { fprintf(stderr, "record or point table unsuitable\n"); return 2; }

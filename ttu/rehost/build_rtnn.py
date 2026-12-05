@@ -34,6 +34,9 @@ CAP = 64
 # validity of candidate k and then "hit" in predicate QH[k], one neighbour store per candidate through its own address register pair QA[k] (low word = a copy of the cursor R116, high word = R117).
 # R91 = cursor step: 4, or 0 once CAP ids are stored (up to 3 ids more than CAP can be written, so the out record is 72 words).
 QP, QA, QH, R_STEP, QUAD_OUT_WORDS = [72, 76, 84, 104], [40, 42, 64, 66], [1, 2, 5, 6], 91, 72
+# --width 2 | 8 (2026-12-05, with --quad): the same loop with that many candidates per iteration. 2 uses the first two quads and pairs. 8 adds the point quads R128..R143 and the address pairs R144..R151
+# (160 registers declared), loads all eight under P4, and runs the four hit predicates twice: entries 0..3, their stores, then entries 4..7, their stores. Out record cap + 12 words (up to 7 ids past CAP).
+QP8, QA8, OCT_OUT_EXTRA, OCT_REGS = [128, 132, 136, 140], [144, 146, 148, 150], 12, 160
 # Fixes of F542 (cumulative, --fix N). 1: the RELOAD words are copied once into unused registers and moved back each session (no global loads in the loop).
 # 2: the point table is indexed by record (host --recpts): one 16 byte cached load per candidate, (x, y, z, primitive id), no record load.
 # 3: (host --compact, timing builds) one constant record shared by all lanes at in + 0, then 12 words per lane (PERLANE); out record 68 words: 0 count, 1 sessions, 2 rounds left, 3..66 neighbour ids.
@@ -76,11 +79,12 @@ def knn_insert(dreg=108, idreg=107, p=4):
     return out
 
 
-def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False, cap=64, knn=None, knn4=False):
+def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False, cap=64, knn=None, knn4=False, width=4):
+    assert width in (2, 4, 8) and (width == 4 or quad), '--width: with --quad'
     assert not knn4 or knn == 'full', '--knn4: with --knn full'
     assert knn is None or (knn in ('full', 'dist') and fix == 3 and sched and not quad), '--knn: with --fix 3 --sched, no --quad'
     assert cap == 64 or (fix == 3 and 64 < cap < 1 << 20), '--cap: with --fix 3'
-    CAP, OUT_WORDS, QUAD_OUT_WORDS = cap, cap + 4, cap + 8   # out record: 0 count, 1 sessions, 2 rounds left, 3.. neighbour ids (host --cap N)
+    CAP, OUT_WORDS, QUAD_OUT_WORDS = cap, cap + 4, cap + (OCT_OUT_EXTRA if width == 8 else 8)   # out record: 0 count, 1 sessions, 2 rounds left, 3.. neighbour ids (host --cap N)
     assert not quad or (fix == 3 and sched), '--quad: with --fix 3 --sched'
     assert not sched or (fix >= 2 and (inline == 'full' or (knn and inline == 'none'))), '--sched: the rescheduled inner loop of the record table test (fix 2 or 3); a knn build without the inner loop may pass none'
     assert fix in (0, 1, 2, 3) and (not fix or (inline in ('full', 'none') and not trace and not debug and not lane0)) and (fix < 3 or timing), 'fix N: full inline test, no trace/debug/lane0; fix 3 timing builds only'
@@ -127,7 +131,8 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
         body += [A.iadd3_imm(H_D + i, A.RZ, FLT_MAX_BITS, stall=1) for i in range(H_K)] + [A.iadd3_imm(H_ID + i, A.RZ, 0xffffffff, stall=7 if i == H_K - 1 else 1) for i in range(H_K)]
     if quad:
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=6))   # R117 was written by the instruction just above: without this wait the copies read the old value (stage 0 memory fault, 2026-12-04)
-        body += [A.mov(a + 1, R_CUR + 1, stall=6 if a == QA[-1] else 1) for a in QA]   # high words of the four store address pairs
+        qa_all = QA[:width] if width < 8 else QA + QA8
+        body += [A.mov(a + 1, R_CUR + 1, stall=6 if a == qa_all[-1] else 1) for a in qa_all]   # high words of the four store address pairs
     if not timing:
         body.append(BP.cs2r_clock(R_T0))
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))                  # the clock pair is written
@@ -162,23 +167,37 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
         bssy_at = len(body); body.append(ctrl.NOP_BYTES)            # BSSY B0, after the loop (patched below): the warp reconverges before the next session
         inner_top = len(body)
         if quad:
-            ld = lambda k: (int.from_bytes(A.ldg(QP[k], 100, 16 * k, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
-            body += [ld(k) for k in range(4)]
-            body += [A.isetp_imm(1, 'GE', R_CNT, CAP, pp=4, stall=1), A.iadd3_imm(R_STEP, A.RZ, 4, pg=P4, stall=1), A.isetp_imm(3, 'GT', R_CNT2, 4, pp=4, stall=1),
-                     A.isetp_imm(QH[1], 'GT', R_CNT2, 1, pp=4, stall=1), A.isetp_imm(QH[2], 'GT', R_CNT2, 2, pp=4, stall=1), A.isetp_imm(QH[3], 'GT', R_CNT2, 3, pp=4, stall=13),
-                     A.iadd3_imm(R_STEP, A.RZ, 0, pg=(1, 0), stall=4), A.iadd3_imm(R_CNT2, R_CNT2, 0xfffffffc, pg=P4, stall=2),
-                     A.isetp_reg(QH[0], 'EQ', A.RZ, A.RZ, pp=4, stall=1),                          # QH[0] = P4: the first candidate of a run always exists
+            P_ = QP[:width] if width < 8 else QP + QP8
+            A_ = QA[:width] if width < 8 else QA + QA8
+            H_ = QH[:min(width, 4)]
+            ld = lambda k: (int.from_bytes(A.ldg(P_[k], 100, 16 * k, pg=P4, sb=2, stall=1), 'little') & ~(7 << 73) | (6 << 73)).to_bytes(16, 'little')
+            body += [ld(k) for k in range(width)]
+            cmps = [A.isetp_imm(H_[k], 'GT', R_CNT2, k, pp=4, stall=13 if k == len(H_) - 1 else 1) for k in range(1, len(H_))]
+            body += [A.isetp_imm(1, 'GE', R_CNT, CAP, pp=4, stall=1), A.iadd3_imm(R_STEP, A.RZ, 4, pg=P4, stall=1), A.isetp_imm(3, 'GT', R_CNT2, width, pp=4, stall=1)] + cmps + [
+                     A.iadd3_imm(R_STEP, A.RZ, 0, pg=(1, 0), stall=4)]
+            if width < 8: body.append(A.iadd3_imm(R_CNT2, R_CNT2, (-width) & 0xffffffff, pg=P4, stall=2))
+            body += [A.isetp_reg(H_[0], 'EQ', A.RZ, A.RZ, pp=4, stall=1),                              # the first candidate of a run always exists
                      ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2)]
-            body += [A.fadd_neg(p + a, p + a, q, pg=P4, stall=1) for p in QP for a, q in enumerate((82, 83, 12))]
-            body += [A.fmul(p, p, p, pg=P4, stall=2) for p in QP]
-            body += [A.ffma(p, p + 1, p + 1, p, pg=P4, stall=2) for p in QP]
-            body += [A.ffma(p, p + 2, p + 2, p, pg=P4, stall=5 if p == QP[-1] else 2) for p in QP]
-            body += [A.fsetp_le(QH[k], QP[k], 8, pp=QH[k], stall=13 if k == 3 else 1) for k in range(4)]
-            for k in range(4):
-                h = (QH[k], 0)
-                body += [A.mov(QA[k], R_CUR, stall=2), A.iadd3(R_CUR, R_CUR, R_STEP, pg=h, stall=2), A.iadd3_imm(R_CNT, R_CNT, 1, pg=h, stall=2),
-                         pred_bits(field(field(field(stg[3], 24, QA[k]), 32, QP[k] + 3), 40, 0, 24), QH[k])]
-            body += [ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2), A.iadd3_imm(100, 100, 64, pg=P4, stall=1)]
+            body += [A.fadd_neg(p + a, p + a, q, pg=P4, stall=1) for p in P_ for a, q in enumerate((82, 83, 12))]
+            body += [A.fmul(p, p, p, pg=P4, stall=2) for p in P_]
+            body += [A.ffma(p, p + 1, p + 1, p, pg=P4, stall=2) for p in P_]
+            body += [A.ffma(p, p + 2, p + 2, p, pg=P4, stall=5 if p == P_[-1] else 2) for p in P_]
+            def stores(first, n):
+                out_ = []
+                for k in range(n):
+                    h = (H_[k], 0); a_, p_ = A_[first + k], P_[first + k]
+                    out_ += [A.mov(a_, R_CUR, stall=2), A.iadd3(R_CUR, R_CUR, R_STEP, pg=h, stall=2), A.iadd3_imm(R_CNT, R_CNT, 1, pg=h, stall=2),
+                             pred_bits(field(field(field(stg[3], 24, a_), 32, p_ + 3), 40, 0, 24), H_[k])]
+                return out_
+            body += [A.fsetp_le(H_[k], P_[k], 8, pp=H_[k], stall=13 if k == len(H_) - 1 else 1) for k in range(len(H_))]
+            body += stores(0, len(H_))
+            if width == 8:   # entries 4..7: do they exist (R_CNT2 not yet reduced), then the same test and stores with the same four predicates
+                body += [A.isetp_imm(H_[k], 'GT', R_CNT2, 4 + k, pp=4, stall=13 if k == 3 else 1) for k in range(4)]
+                body += [A.fsetp_le(H_[k], P_[4 + k], 8, pp=H_[k], stall=13 if k == 3 else 1) for k in range(4)]
+                body += stores(4, 4)
+            body += [ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2)]
+            if width == 8: body.append(A.iadd3_imm(R_CNT2, R_CNT2, (-width) & 0xffffffff, pg=P4, stall=2))
+            body += [A.iadd3_imm(100, 100, 16 * width, pg=P4, stall=1)]
         elif knn4:   # --knn4 (2026-12-05): up to four candidates per iteration. QH[k] = candidate k exists; its load and its whole insert are guarded by it. The four distances are computed
             # side by side (as --quad), then the four inserts run one after another in table order (the same order, so ties come out as in the one candidate loop).
             body += [A.isetp_reg(QH[0], 'EQ', A.RZ, A.RZ, pp=4, stall=1), A.isetp_imm(QH[1], 'GT', R_CNT2, 1, pp=4, stall=1), A.isetp_imm(QH[2], 'GT', R_CNT2, 2, pp=4, stall=1),
@@ -280,11 +299,11 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     body += [ctrl.NOP_BYTES] * (len(orig) - len(body))
     for (off, _), b in zip(ins, body):
         p.data[off:off + 16] = b
-    nregs = KNN_REGS if knn else 128
+    nregs = KNN_REGS if knn else OCT_REGS if width == 8 else 128
     old = BP.set_regcount(p.data, sec[0][2], nregs); assert old
     p.save(out)
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
-    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'knn4': bool(knn4), 'top_reg': H_M[2] if knn else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
+    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'knn4': bool(knn4), 'width': width if quad else 1, 'top_reg': H_M[2] if knn else QA8[-1] + 1 if width == 8 else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
             'outputs': sorted(set(s for s, _ in outs)), 'in_ptr': IN_PTR, 'section': sec[0][2], 'group_index': g, 'group_len': 19, 'groups': [g], 'sha256': sha, 'regs': nregs,
             'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'quad': bool(quad), 'cap': cap, 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
     json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
@@ -295,6 +314,6 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True); a.add_argument('--bin', required=True); a.add_argument('--out', required=True)
-    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--cap', type=int, default=64); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full'); a.add_argument('--knn', choices=['full', 'dist']); a.add_argument('--knn4', action='store_true')
+    a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--cap', type=int, default=64); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full'); a.add_argument('--knn', choices=['full', 'dist']); a.add_argument('--knn4', action='store_true'); a.add_argument('--width', type=int, default=4, choices=[2, 4, 8])
     x = a.parse_args()
-    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad, x.cap, x.knn, x.knn4)
+    build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad, x.cap, x.knn, x.knn4, x.width)
