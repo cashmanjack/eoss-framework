@@ -40,6 +40,14 @@ def committed_and_pushed(relpath):
     if sh(['git', '-C', REPO, 'merge-base', '--is-ancestor', c, 'origin/main']).returncode != 0: return False, 'commit %s not in origin/main' % c[:7]
     return True, c[:7]
 
+def pull():
+    """RULE.md revision 2.11: merge origin/main (never a rebase) before any push."""
+    r = sh(['git', '-C', REPO, 'fetch', '-q', 'origin', 'main'])
+    if r.returncode != 0: raise SystemExit('fetch failed: ' + r.stderr[-300:])
+    r = sh(['git', '-C', REPO, 'merge', '--no-edit', '-m', 'Merge origin/main\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>', 'origin/main'])
+    if r.returncode != 0:
+        sh(['git', '-C', REPO, 'merge', '--abort']); raise SystemExit('merge of origin/main failed, not pushed: ' + (r.stdout + r.stderr)[-500:])
+
 def commit(paths, msg, push=True):
     rel = [os.path.relpath(p, REPO) for p in paths]
     sh(['git', '-C', REPO, 'add'] + rel)
@@ -47,7 +55,9 @@ def commit(paths, msg, push=True):
     if r.returncode != 0: raise SystemExit('commit failed: ' + r.stdout + r.stderr)
     h = short_head()
     if push:
-        r = sh([os.path.join(REPO, 'notes', 'push.sh')]); tail = (r.stdout + r.stderr).strip().splitlines()
+        pull()
+        tethys = sh(['git', '-C', REPO, 'rev-parse', '--abbrev-ref', 'HEAD']).stdout.strip() == 'tethys'
+        r = sh([os.path.join(REPO, 'notes', *(['tethys'] if tethys else []), 'push.sh')]); tail = (r.stdout + r.stderr).strip().splitlines()
         print('push:', tail[-1] if tail else 'no output', flush=True)
         if r.returncode != 0: raise SystemExit('push failed (scan not clean?): ' + '\n'.join(tail[-5:]))
     return h
@@ -58,7 +68,7 @@ def six(x):
 
 # ---------------------------------------------------------------- RTNN builds (RULE.md revision 2.7): no probe or recorder code in anything that is timed
 CLEAN_RTNN = os.path.expanduser('~/thirdparty/blind/rtnn_clean_20261204T203117')   # k5, k50, k128 and k5_stub, k50_stub, k128_stub (built with notes/rebuild/rtnn_clean.sh)
-def clean_rtnn(K, stub=False): return '%s/k%d%s/bin/optixNSearch' % (CLEAN_RTNN, K, '_stub' if stub else '')
+def clean_rtnn(K, stub=False, cal=False): return '%s/k%d%s/bin/optixNSearch' % (CLEAN_RTNN, K, '_stub' if stub else '_cal' if cal else '')   # cal: no termination (RULE.md revision 2.12)
 
 def require_clean(exe):
     """Refuse an RTNN build that holds probe or recorder code: host strings of the binary, and the device sources it compiles at run time. Returns the hashes recorded."""
@@ -184,23 +194,27 @@ def need_v2(out, label, data_sha, radii, ver='v2'):
         if abs(v['radius'] - r) > 1e-5 * r: raise SystemExit('%s radius for K %s differs (%g against %g): refusing' % (ver, K, v['radius'], r))
     return dict(file=rel, commit=why)
 
-# ---------------------------------------------------------------- clock (RULE.md revision 2.6): every timed run that misses the full clock test is repeated; runs that still miss are excluded and counted
+# ---------------------------------------------------------------- clock (RULE.md revisions 2.6 and 2.11): a timed run that misses the full clock test is repeated; the last attempt is KEPT, used and flagged
 CLOCK_TRIES = 4
 
 def run_full(B, cmd, cwd, env, tmo, warm=True):
-    """B.run (which warms the GPU before the program) until a run meets the full clock test of ttu/bench/Base_1/base_common.py (lowest sampled SM clock, after the first 3 samples, at least 2,400 MHz),
-    at most CLOCK_TRIES attempts. Returns the last attempt, with 'attempts' (how many) and 'rejected_clocks' (lowest clock of each rejected attempt). A failed program run is returned at once."""
+    """B.run (a warmup kernel, then the program) until a run meets the full clock test of ttu/bench/Base_1/base_common.py (lowest sampled SM clock, after the first 3 samples, at least 2,400 MHz),
+    at most CLOCK_TRIES attempts. Returns the last attempt, with 'attempts' and 'rejected_clocks' (lowest clock of each earlier attempt). A failed program run is returned at once."""
     rejected = []
     for i in range(CLOCK_TRIES):
         x = B.run(cmd, cwd, env, tmo, warm=warm)
         if x['rc'] != 0 or x['clock']['full_clock'] or i == CLOCK_TRIES - 1: break
         rejected.append(x['clock']['min_after_start'])
-    x['attempts'] = len(rejected) + 1; x['rejected_clocks'] = rejected      # lowest clock of each earlier, rejected attempt
+    x['attempts'] = len(rejected) + 1; x['rejected_clocks'] = rejected
     return x
 
 def used(x):
-    """A run that counts: it succeeded and met the full clock test."""
-    return x['rc'] == 0 and bool(x['clock']['full_clock'])
+    """A run that counts: it succeeded (a low clock only flags it, revision 2.11)."""
+    return x['rc'] == 0
 
-def n_excluded(runs):
+def n_below(runs):
     return sum(1 for x in runs if x['rc'] == 0 and not x['clock']['full_clock'])
+
+def all_full(runs):
+    good = [x for x in runs if used(x)]
+    return bool(good) and n_below(good) == 0

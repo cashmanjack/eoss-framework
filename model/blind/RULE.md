@@ -265,3 +265,12 @@ and full runs still time the clean real build. This replaces the denominator of 
 Calibration builds: `k5_cal`, `k50_cal`, `k128_cal` beside the clean builds (same recipe, tree `rt_cleancal`).
 
 **Known limits.** The cost is now averaged over all box points, of which at most K per query write a result, so on dense data it is lower than the cost of a call in the real program. The constant 1.0110154 was measured with the F216 pair and is not remeasured.
+
+Tool hashes after the code of revisions 2.11 and 2.12 (replace earlier ones for these files):
+
+```
+ebd4f1f456a4  model/blind_tools/blind_common.py
+db8e6bd2f0f0  model/blind_tools/blind_measure.py
+b6cb1f8f5456  model/blind_tools/blind_primary.py
+b246dd603a84  model/blind_tools/blind_score.py
+```
