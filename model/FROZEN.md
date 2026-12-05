@@ -256,3 +256,7 @@ Asked for by Jack. No model file, constant or hash changes; only which row is pr
 - **Written expectation for the calibration row (F555):** with clean builds the stub is not faster than the real program, the callback cost clamps to zero, d_S = -1.0110154, and the row equals the uncalibrated v1 form with its per candidate cost lowered by the constant 1.011 cycles (4.9 to 3.89). It carries no information beyond uncalibrated v1. (A constant per candidate, not a constant number of milliseconds.) If a future stub did come out faster than real, this expectation fails and the row is reported as it comes.
 - **TrueKNN and Arkade rows are unchanged**: v3 does not predict them, so their primary status stays with v1-S as written above.
 - **Earlier validations of v1-S** (F422 on the RTX 5090, F424 on the RTX 4090) were calibrated on and compared with probe builds. They describe that program, not RTNN (F555). F424 is to be rerun on the 4090 by tethys.
+
+## Revision (2026-12-05): variant S compares a no termination build with the stub
+
+See `model/blind/RULE.md` revision 2.12. The stub of the F216 definition never ends a ray early, so against the real build it did not traverse the same way. Revision 1 of variant S (called candidates) and the F555 expectation no longer apply. Model files and hashes are unchanged.

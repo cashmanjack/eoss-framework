@@ -252,3 +252,16 @@ No constant, model form, seed, sample size, radius rule or scoring threshold cha
    used in the median, and counted and flagged in its row.** No run and no row is dropped for the clock. This replaces the exclusion in items 2 of revision 2.6.
 5. **Clamped callback cost.** If the measured real minus stub difference gives a callback cost of zero or less (it would clamp to 0), the calibrated row (v1-S) of that K is marked **invalid**: no primary calibrated prediction is written for it.
    Invalid rows are counted separately in the scores, never as a pass. The uncalibrated and relative rows of that K are not affected. This replaces cbS = max(0, ...) and the expectation of F555 that the row is reported as the clamped form.
+
+## Revision, 2026-12-05 (revision 2.12, triton, before any blind dataset exists): CP-RTNN compares two builds that traverse the same way; written before the tool code
+
+**Cause found.** The real radius program ends a ray at its K th neighbor. The F216 stub returns before it counts neighbors, so its rays never end early: it is not "traversal and calls unchanged". On Porto 1M (1,000,000 points, K 50, r 0.00527149, the CP-RTNN sample of
+50,000 queries, RTX 6000 Ada, GPU 1) a sampled query's box holds 30,427 points on average, the real program calls about 62 of them and the stub calls them all; "time search compute" (median of 3) was real 7.05 ms, stub 65.31 ms. On 100,000 uniform points
+(box 192, called 92) real 0.346, stub 0.359 ms. A build of the real program with only the termination removed took 105.36 ms and 0.437 ms.
+
+**Change to CP-RTNN.** T_real is replaced by T_cal, the time of the **calibration build**: the clean real build with only the termination removed (the distance check and the writes of the first K neighbors stay). The stub is unchanged. Both now visit every point of the box, so
+cbS = (T_cal - T_stub) x 1e-3 x SM x 2.5e9 / (nq x 1.10 x **mean box count** of the sampled queries), and d_S = cbS - 1.0110154. A value of zero or less marks the row invalid (revision 2.11). The prediction form, seed, sample size and radius rule are unchanged,
+and full runs still time the clean real build. This replaces the denominator of revision 2.3 (called candidates).
+Calibration builds: `k5_cal`, `k50_cal`, `k128_cal` beside the clean builds (same recipe, tree `rt_cleancal`).
+
+**Known limits.** The cost is now averaged over all box points, of which at most K per query write a result, so on dense data it is lower than the cost of a call in the real program. The constant 1.0110154 was measured with the F216 pair and is not remeasured.
