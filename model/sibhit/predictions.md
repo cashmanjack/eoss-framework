@@ -11,3 +11,8 @@ Units: pair rate over the one SM rate, 20 warps per SM, 64 rays per lane.
 - S6: non opaque with a returned hit (last, first) is at least 0.15 above its opaque twin; non opaque miss is within 0.05 of opaque miss. (55 percent)
 - S7: two TPCs give at least 1.95 in every variant. (90 percent)
 - S8: every ray equals OptiX. (85 percent)
+
+## Added after the first 90 runs (2026-12-05; written before the sweep below)
+Seen: miss, last and first on the new scene all give 1.29 to 1.30 at about 42 rays per microsecond; par:256 (miss, 256 triangles) 1.01 at 13.3. Question: is it the length of the query? Miss rays on par:N:s, N = 4, 16, 64 (256 repeated).
+- L1: the sibling ratio does not rise with N and ends at 1.01 at N = 256. (70 percent)
+- L2: at N = 4 it is at least 1.2; at N = 64 at most 1.15. (50 percent)
