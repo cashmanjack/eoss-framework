@@ -1,0 +1,48 @@
+{
+ "ours": {
+  "warp_inst": 15178,
+  "warp_inst_by_group": {
+   "arithmetic, moves, predicates, other": 11432,
+   "control, synchronisation, NOP": 2448,
+   "global memory load, store, atomic": 1297,
+   "constant memory load": 1
+  },
+  "samples": 117,
+  "stall_reasons": {
+   "long_scoreboard": 86,
+   "mio_throttle": 3,
+   "selected": 11,
+   "wait": 17
+  },
+  "samples_by_waiting_instruction": {
+   "control, synchronisation, NOP": 93,
+   "arithmetic, moves, predicates, other": 22,
+   "global memory load, store, atomic": 2
+  }
+ },
+ "optix": {
+  "warp_inst": 17410,
+  "warp_inst_by_group": {
+   "arithmetic, moves, predicates, other": 11719,
+   "global memory load, store, atomic": 2170,
+   "control, synchronisation, NOP": 3045,
+   "constant memory load": 476
+  },
+  "samples": 281,
+  "stall_reasons": {
+   "branch_resolving": 30,
+   "imc_miss": 2,
+   "long_scoreboard": 122,
+   "mio_throttle": 2,
+   "no_instructions": 10,
+   "selected": 33,
+   "wait": 82
+  },
+  "samples_by_waiting_instruction": {
+   "unknown": 162,
+   "arithmetic, moves, predicates, other": 94,
+   "global memory load, store, atomic": 10,
+   "control, synchronisation, NOP": 15
+  }
+ }
+}

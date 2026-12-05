@@ -1,0 +1,154 @@
+[
+ {
+  "data": "uni1m",
+  "k": 5,
+  "build": "clean_orig",
+  "timed": 10,
+  "processes": 2,
+  "wrong_per_process": [
+   78878
+  ],
+  "rounds": 5.0,
+  "build_ms": 3.2445,
+  "reset_ms": 13.27,
+  "launch_ms": 8.4825,
+  "total_ms": 75.9085,
+  "total_min_max": [
+   74.637,
+   77.138
+  ]
+ },
+ {
+  "data": "uni1m",
+  "k": 5,
+  "build": "clean_fix",
+  "timed": 10,
+  "processes": 2,
+  "wrong_per_process": [
+   0
+  ],
+  "rounds": 5.0,
+  "build_ms": 3.2445000000000004,
+  "reset_ms": 13.314,
+  "launch_ms": 9.49,
+  "total_ms": 77.76249999999999,
+  "total_min_max": [
+   77.497,
+   77.979
+  ]
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "build": "clean_orig",
+  "timed": 10,
+  "processes": 5,
+  "wrong_per_process": [
+   1430
+  ],
+  "rounds": 6.0,
+  "build_ms": 3.2554999999999996,
+  "reset_ms": 127.33099999999999,
+  "launch_ms": 1162.4850000000001,
+  "total_ms": 1771.067,
+  "total_min_max": [
+   1751.125,
+   1797.739
+  ]
+ },
+ {
+  "data": "uni1m",
+  "k": 50,
+  "build": "clean_fix",
+  "timed": 10,
+  "processes": 5,
+  "wrong_per_process": [
+   0
+  ],
+  "rounds": 6.0,
+  "build_ms": 3.2615,
+  "reset_ms": 124.7495,
+  "launch_ms": 1168.895,
+  "total_ms": 1771.8020000000001,
+  "total_min_max": [
+   1724.894,
+   1783.13
+  ]
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "build": "clean_orig",
+  "timed": 10,
+  "processes": 5,
+  "wrong_per_process": [
+   56402
+  ],
+  "rounds": 20.0,
+  "build_ms": 3.2664999999999997,
+  "reset_ms": 13.186499999999999,
+  "launch_ms": 801.957,
+  "total_ms": 1034.5,
+  "total_min_max": [
+   1025.828,
+   1047.55
+  ]
+ },
+ {
+  "data": "porto1m",
+  "k": 5,
+  "build": "clean_fix",
+  "timed": 10,
+  "processes": 5,
+  "wrong_per_process": [
+   0
+  ],
+  "rounds": 21.0,
+  "build_ms": 3.2375,
+  "reset_ms": 13.3965,
+  "launch_ms": 1595.8474999999999,
+  "total_ms": 1843.595,
+  "total_min_max": [
+   1831.487,
+   1854.465
+  ]
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "build": "clean_orig",
+  "timed": 10,
+  "processes": 10,
+  "wrong_per_process": [
+   120343
+  ],
+  "rounds": 20.0,
+  "build_ms": 3.2729999999999997,
+  "reset_ms": 124.77250000000001,
+  "launch_ms": 2625.8395,
+  "total_ms": 4328.0689999999995,
+  "total_min_max": [
+   4314.023,
+   4416.587
+  ]
+ },
+ {
+  "data": "porto1m",
+  "k": 50,
+  "build": "clean_fix",
+  "timed": 10,
+  "processes": 10,
+  "wrong_per_process": [
+   0
+  ],
+  "rounds": 21.0,
+  "build_ms": 3.2375,
+  "reset_ms": 127.355,
+  "launch_ms": 5062.7384999999995,
+  "total_ms": 6904.908,
+  "total_min_max": [
+   6824.897,
+   6926.143
+  ]
+ }
+]

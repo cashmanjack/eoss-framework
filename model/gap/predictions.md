@@ -35,3 +35,12 @@ Seen: U1, U3, U4 held; U2 missed (Porto levels off at 1.67 at 4 and 8 times the 
 - W1: in the large launches (uniform 262,144; Porto list 8 times) no unit's throughput counter (SM, L1TEX, L2, DRAM) is above 80 percent of peak for our Porto launch. (60 percent)
 - W2: on uniform 262,144 some memory side counter (L1TEX or L2) is above 60 percent of peak for both programs, higher than on Porto. (40 percent)
 (G8, the record order control, from the first predictions, is run now.)
+
+## Addendum 4 (2026-12-05, before any run below): which OptiX instructions cost the time in the heaviest Porto warp
+Heaviest Porto warp (32 queries, F636), launched alone. Two methods: (a) our OptiX program with pieces removed: A ray generation without a trace; B trace with an intersection program that returns at once; C intersection program with the distance test but no neighbor store; D the full program; (b) Nsight Compute per instruction counts and stall samples, if it shows them for an OptiX launch.
+- I1: ours and OptiX D within 10 percent of F636 (0.092 and 0.222 ms). (85 percent)
+- I2: A is under 15 percent of D. (80 percent)
+- I3: B (empty intersection program) is at least 55 percent of D. (65 percent)
+- I4: distance test (C minus B) and store (D minus C) each close under 30 percent of the gap to ours. (65 percent)
+- I5: Nsight Compute shows per instruction counts covering at least 90 percent of the OptiX launch's executed instructions. (50 percent)
+- I6: if I5 holds, memory instructions hold the largest share of OptiX's stall samples. (65 percent)
