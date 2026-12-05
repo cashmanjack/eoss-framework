@@ -63,7 +63,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -74,6 +74,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--repeat") && a + 1 < argc) repeat = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--optix-repeat") && a + 1 < argc) orep = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--prewarm") && a + 1 < argc) prewarm_ms = atoi(argv[++a]);   // spin this long right before each first launch
+        else if (!strcmp(argv[a], "--test-r2") && a + 1 < argc) test_r2 = (float)atof(argv[++a]);   // kNN gate 1: distance threshold apart from the box half width r (huge: every tested record is stored, ours and OptiX's)
+        else if (!strcmp(argv[a], "--dump-lists") && a + 1 < argc) dump_lists = argv[++a];   // per query: [ours count][ours ids][OptiX count][OptiX ids], sorted (private raw file)
+        else if (!strcmp(argv[a], "--knn-tree")) knn_tree = true;   // build flags of our kNN program (allow update, prefer fast trace), so that the tree is the one it builds
+        else if (!strcmp(argv[a], "--dir-x")) dir_x = true;   // our ray along +x as our kNN program's (the reference module must match: rtnn_dev.cu -DDIRX)
         else if (!strcmp(argv[a], "--prelaunch")) prelaunch = true;   // one warp (32 query) launch of our kernel before our first timed launch
         else if (!strcmp(argv[a], "--optix-only")) optix_only = true;
         else if (!strcmp(argv[a], "--stats-only")) stats_only = true;
@@ -114,7 +118,8 @@ int main(int argc, char **argv)
     if (qpts) { if ((size_t)TOTAL > P.size()) { fprintf(stderr, "--qpts: more queries than points\n"); return 2; } for (unsigned i = 0; i < TOTAL; ++i) Q[i] = P[i]; }
     if (pts_file) { FILE *pf = fopen(pts_file, "w"); for (auto &p : P) fprintf(pf, "%.9g,%.9g,%.9g\n", p.x, p.y, p.z); fclose(pf); }
     const bool have_cl = TOTAL <= 16384;   // the OptiX candidate log is kept for small launches only
-    const float r2 = r * r;
+    const float r2 = test_r2 > 0.f ? test_r2 : r * r;
+    if (test_r2 > 0.f && !nocpu && mode != "inject") { fprintf(stderr, "--test-r2: with --nocpu (the CPU grid reference assumes r2 = r * r)\n"); return 2; }
     float4 *dP = dalloc_lo32<float4>(npts), *dQ; CK(cudaMalloc((void **)&dQ, (size_t)TOTAL * sizeof(float4)));
     CK(cudaMemcpy(dP, P.data(), npts * sizeof(float4), cudaMemcpyHostToDevice)); CK(cudaMemcpy(dQ, Q.data(), (size_t)TOTAL * sizeof(float4), cudaMemcpyHostToDevice));
     std::vector<float> bb; bb.reserve((size_t)npts * 6);
@@ -124,7 +129,7 @@ int main(int argc, char **argv)
     CUdeviceptr dbb; CK(cudaMalloc((void **)&dbb, bb.size() * 4)); CK(cudaMemcpy((void *)dbb, bb.data(), bb.size() * 4, cudaMemcpyHostToDevice));
     unsigned gflags = OPTIX_GEOMETRY_FLAG_NONE; OptixBuildInput bi{}; bi.type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES;
     bi.customPrimitiveArray.aabbBuffers = &dbb; bi.customPrimitiveArray.numPrimitives = npts; bi.customPrimitiveArray.strideInBytes = 24; bi.customPrimitiveArray.flags = &gflags; bi.customPrimitiveArray.numSbtRecords = 1;
-    OptixAccelBuildOptions ao{}; ao.buildFlags = OPTIX_BUILD_FLAG_NONE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
+    OptixAccelBuildOptions ao{}; ao.buildFlags = knn_tree ? (OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE) : OPTIX_BUILD_FLAG_NONE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
     OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, &bi, 1, &bs));
     CUdeviceptr tmp, gas; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes));
     { std::vector<CUdeviceptr> held; for (int tries = 0; tries < 16; ++tries) { CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes)); if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes + 4096 < 0x100000000ull) break; held.push_back(gas); }   // the kernel advances the record pointer in 32 bits: keep the GAS inside one 4 GB window
@@ -271,6 +276,7 @@ int main(int argc, char **argv)
         unsigned *R = &in[(size_t)i * N]; const float4 q = Q[i];
         R[12] = fbits(q.z); R[13] = 0; R[82] = fbits(q.x); R[83] = fbits(q.y);   // 0x40: origin xy in R82:R83, z and tmin in R12:R13
         R[16] = fbits(1.f); R[17] = fbits(1e-16f); R[14] = 0; R[15] = 0;           // 0x50: direction (0, 0, 1), tmax
+        if (dir_x) { R[14] = fbits(1.f); R[16] = 0; }   // direction words x, y, z are R14, R15, R16
         R[52] = R[12]; R[53] = R[13]; R[56] = R[82]; R[57] = R[83]; R[30] = R[16]; R[31] = R[17]; R[46] = R[14]; R[47] = R[15];
         R[54] = 0; R[55] = 0; R[34] = (unsigned)(A >> 6); R[35] = ((((unsigned)(A >> 32) >> 6) | 0x402800u) & 0x1ffffffu) | 0x2000000u;
         R[70] = (unsigned)(st0 >> 7); R[71] = ((unsigned)(st0 >> 32) >> 7) | start_flags;
@@ -345,6 +351,7 @@ int main(int argc, char **argv)
         expv[i] = cpu;
         const bool ocap = onbr[(size_t)i * S] > cap; maxnb = std::max(maxnb, onbr[(size_t)i * S]); capped += ocap; ++checked; if (nocpu && ocap && mode != "inject") cpu.resize(onbr[(size_t)i * S]);   // the CPU stand in carries OptiX's full count
         std::vector<unsigned> a = ours, b = ox, c = cpu; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); std::sort(c.begin(), c.end());
+        if (dump_lists) { static FILE *df = nullptr; if (!df) { df = fopen(dump_lists, "wbx"); if (!df) { fprintf(stderr, "cannot create %s\n", dump_lists); return 2; } } const unsigned na = (unsigned)a.size(), nb = (unsigned)b.size(); fwrite(&na, 4, 1, df); fwrite(a.data(), 4, na, df); fwrite(&nb, 4, 1, df); fwrite(b.data(), 4, nb, df); if (i + 1 == TOTAL) fclose(df); }
         const bool eq_ob = mode == "inject" ? true : (cnt[i] == onbr[(size_t)i * S] && a == b), eq_oc = (cnt[i] == cpu.size() || (ocap && cnt[i] > cap)) && (ocap || a == c), eq_xc = mode == "inject" ? true : (onbr[(size_t)i * S] == cpu.size() && (ocap || b == c));
         if (mode == "inject") { if (!(cnt[i] == cpu.size() && ours == std::vector<unsigned>(cpu.begin(), cpu.begin() + std::min<size_t>(cpu.size(), cap)))) { ++bad_ours_cpu; if (first_bad < 0) first_bad = i; if (bad_ours_cpu <= 12) printf("bad lane %u (warp %u, lane %u, count1 %u): ours cnt %u [%u %u %u ...] expect %zu\n", i, i / 32, i % 32, cnt1[i], cnt[i], a.size() > 0 ? a[0] : 0u, a.size() > 1 ? a[1] : 0u, a.size() > 2 ? a[2] : 0u, cpu.size()); } continue; }
         bad_ours_optix += !eq_ob; bad_ours_cpu += !eq_oc; bad_optix_cpu += !eq_xc; if ((!eq_ob || !eq_oc) && first_bad < 0) first_bad = i;

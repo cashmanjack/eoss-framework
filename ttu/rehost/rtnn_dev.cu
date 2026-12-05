@@ -17,7 +17,12 @@ extern "C" __global__ void __raygen__rg()
     if (i >= params.n) return;
     const float4 q = params.q[i];
     unsigned dummy = 0;
-    optixTrace(params.handle, make_float3(q.x, q.y, q.z), make_float3(0.f, 0.f, 1.f), 0.f, 1e-16f, 0.f, OptixVisibilityMask(255), OPTIX_RAY_FLAG_NONE, 0, 1, 0, dummy);
+#ifdef DIRX   // the direction of our kNN program's ray
+    const float3 dir = make_float3(1.f, 0.f, 0.f);
+#else
+    const float3 dir = make_float3(0.f, 0.f, 1.f);
+#endif
+    optixTrace(params.handle, make_float3(q.x, q.y, q.z), dir, 0.f, 1e-16f, 0.f, OptixVisibilityMask(255), OPTIX_RAY_FLAG_NONE, 0, 1, 0, dummy);
 #ifdef PAYCOUNT   // the neighbour count lives in payload register 0 during traversal and is written once here
     params.nbr[(size_t)i * (params.cap + 1)] = dummy;
 #endif
