@@ -7,15 +7,20 @@ import run as M
 C, TOP, RAW, G, FILL, BLOCK = M.C, M.TOP, M.RAW, M.G, M.FILL, M.BLOCK_OF_SM
 R = 255
 CASES = ['miss4', 'miss16', 'hit_soup']
-RUNS = [(c, w, 'solo', '0,0') for c in CASES for w in (8, 13, 20)] + [(c, 20, p, s) for c in CASES for p, s in M.PLACES[1:]]
+RUNS = [(c, w, 'solo', '0,0') for c in CASES for w in (8, 13, 20)] + ([] if os.environ.get('SUM_NOFILTER') else [(c, 20, p, s) for c in CASES for p, s in M.PLACES[1:]])
 
 
-def binp(stage): return '%s/sum_s%d' % (TOP, stage)
+NOF = bool(os.environ.get('SUM_NOFILTER'))      # one block, no SM filter (one SM only)
+if NOF:
+    G, BLOCK = 1, {0: 0}
+
+
+def binp(stage): return '%s/sum%s_s%d' % (TOP, 'nf' if NOF else '', stage)
 
 
 def rays(case, w):
     rs = M.CASE[case][1]
-    f = '%s/sumrays_%s_w%d.bin' % (TOP, rs, w)
+    f = '%s/sumrays_%s_w%d_g%d.bin' % (TOP, rs, w, G)
     if not os.path.exists(f):
         one = np.array([0, 0, -1, 0, 0, 0, 1, 1e16], '<f4') if rs == 'par' else M.S1.base_rays(0.0, 1)[0]
         with open(f, 'xb') as o:
@@ -25,13 +30,13 @@ def rays(case, w):
 
 def args(case, w, sms, repeat):
     scene, _, opaque, _ = M.CASE[case]
-    return ['--scene', scene, '--warps', str(w), '--blockrays', '--slim', '--loop', '--blocks', str(G), '--repeat', str(repeat), '--quick', '--sms', sms, '--coal'] + (['--gopaque'] if opaque else [])
+    return ['--scene', scene, '--warps', str(w), '--blockrays', '--slim', '--loop', '--blocks', str(G), '--repeat', str(repeat), '--quick', '--coal'] + ([] if NOF else ['--sms', sms]) + (['--gopaque'] if opaque else [])
 
 
 def build():
     for stage in (0, 1):
         p = subprocess.run([C.VENV, C.S3 + '/build_patch.py', '--stage', str(stage), '--bin', TOP + '/setup3', '--slim', '--remap', '--compact-out', '--regs', '96', '--max-out', '61', '--loop', str(M.K),
-                            '--outer', str(R), '--stride', '0', '--same-record', '--smfilter', '--coal', '--hoist', '--lean-ld', '--sumonly', '--out', binp(stage)], capture_output=True, text=True, env=C.ENV)
+                            '--outer', str(R), '--stride', '0', '--same-record', '--coal', '--hoist', '--lean-ld', '--sumonly', '--out', binp(stage)] + ([] if NOF else ['--smfilter']), capture_output=True, text=True, env=C.ENV)
         if p.returncode: sys.exit(p.stdout[-2000:] + p.stderr[-2000:])
         c = subprocess.run([C.VENV, C.S3 + '/check_seq.py', binp(stage)], capture_output=True, text=True, env=C.ENV)
         if c.returncode or 'ALL PASS' not in c.stdout.strip().splitlines()[-1]: sys.exit('check_seq FAILED\n' + c.stdout[-3000:])
@@ -39,7 +44,7 @@ def build():
 
 
 def gate():
-    cases = [(binp(0), ['file:' + rays(c, w), 'zero', '%s/s0_sum_%s_w%d_%s.json' % (RAW, c, w, C.stamp())] + args(c, w, '0,1', 2)) for c in CASES for w in (8, 13, 20)]
+    cases = [(binp(0), ['file:' + rays(c, w), 'zero', '%s/s0_sum_%s_w%d_%s.json' % (RAW, c, w, C.stamp())] + args(c, w, '0,0' if NOF else '0,1', 2)) for c in CASES for w in (8, 13, 20)]
     print('stage 0 passed, %d cases' % stagegate_suite(cases))
 
 
@@ -82,6 +87,9 @@ def report(f):
     rate = lambda c, w, p: [x['rays'] / x['ms'] / 1000 for x in res if (x['case'], x['warps'], x['where']) == (c, w, p)]
     for c in CASES:
         base = st.median(rate(c, 20, 'solo'))
+        if NOF:
+            print('%-9s no filter, one SM rays/us at 8, 13, 20 warps: %s' % (c, ' '.join('%.1f (%.1f to %.1f)' % (st.median(rate(c, w, 'solo')), min(rate(c, w, 'solo')), max(rate(c, w, 'solo'))) for w in (8, 13, 20))))
+            continue
         print('%-9s one SM rays/us at 8, 13, 20 warps: %s   20 warps: sibling %.2f, two TPCs %.2f' % (c, ' '.join('%.1f (%.1f to %.1f)' % (st.median(rate(c, w, 'solo')), min(rate(c, w, 'solo')), max(rate(c, w, 'solo'))) for w in (8, 13, 20)),
               st.median(rate(c, 20, 'sib')) / base, st.median(rate(c, 20, 'other')) / base))
 

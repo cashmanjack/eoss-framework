@@ -30,3 +30,6 @@ New build option --sumonly on the "same" kernel: per ray only the OR and AND of 
 - U4: no run above 250 rays/us. (80 percent)
 - U5: sibling pair below 1.8. (60 percent)
 - U6: every record equals OptiX and has OR ^ AND = 0. (85 percent)
+
+## Added after the one launch check (about 113 rays/us on one SM with the filter; written before this build ran)
+The same --sumonly kernel without --smfilter (one block, one SM, as F643): U7: 118 to 140 rays/us at 20 warps. (60 percent) U8: 8, 13, 20 warps within 12 percent. (75 percent)
