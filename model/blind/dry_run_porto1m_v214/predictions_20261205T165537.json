@@ -1,0 +1,32 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v214",
+ "ts": "20261205T165537",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "N": 1000000,
+ "ks": [
+  50
+ ],
+ "sm": 142,
+ "clk": 2500000000.0,
+ "model": "model v1 (model/FROZEN.md), RTNN search launch, cb - cbref = 0",
+ "rule": "model/blind/RULE.md",
+ "rule_sha12": "5028330402ed",
+ "frozen_files_checked": 8,
+ "repo_head": "23e7af9",
+ "tool_sha12": "7d4aab8d80f2",
+ "measured": "none: no GPU run of any program on this dataset before this file is committed",
+ "pred": {
+  "50": {
+   "radius": 0.00527149,
+   "thr_ms": 1.26306,
+   "chain_ms": 0.245134,
+   "ms": 1.26306,
+   "mean_q": 69.0586,
+   "max_q": 1065.8,
+   "mean_C": 30358.3,
+   "mean_S": 24863.4
+  }
+ }
+}
