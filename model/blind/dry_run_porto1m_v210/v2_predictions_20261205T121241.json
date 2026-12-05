@@ -1,0 +1,28 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v210",
+ "ts": "20261205T121241",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "N": 1000000,
+ "ks": [
+  50
+ ],
+ "sm": 142,
+ "clk": 2500000000.0,
+ "model": "model v2 (model/FROZEN.md), RTNN kNN mode search time",
+ "frozen_v2_files_checked": 6,
+ "rule_sha12": "44d713046ae1",
+ "repo_head": "599d241",
+ "tool_sha12": "7a6464b719f4",
+ "pred": {
+  "50": {
+   "radius": 0.00527149,
+   "ms": 461.996,
+   "thr_ms": 461.256,
+   "chain_ms": 27.0727,
+   "buf_ms": 0.74,
+   "mean_C": 30358.3
+  }
+ }
+}
