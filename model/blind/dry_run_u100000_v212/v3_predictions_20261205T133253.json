@@ -1,0 +1,42 @@
+{
+ "label": "DRY RUN",
+ "name": "u100000_v212",
+ "ts": "20261205T133253",
+ "data": "u100000_space.txt",
+ "data_sha256_12": "975d87d3548e",
+ "N": 100000,
+ "ks": [
+  50
+ ],
+ "sm": 142,
+ "model": "model v3 (model/FROZEN.md), RTNN kNN mode search time: PRIMARY RTNN row",
+ "frozen_v3_files_checked": 7,
+ "rtnn_build": {
+  "binary_sha12": "cec68e1adb05",
+  "device_sources": {
+   "geometry.cu": "03718964943d",
+   "camera.cu": "2c7ab0e43d15"
+  }
+ },
+ "rule_sha12": "d39cd63d0ea5",
+ "repo_head": "fee76d6",
+ "tool_sha12": "48373ab9bafc",
+ "pred": {
+  "50": {
+   "radius": 0.0640416,
+   "ms": 0.924083,
+   "thr_ms": 0.850083,
+   "chain_ms": 0.034314,
+   "buf_ms": 0.074,
+   "counts": {
+    "rows": 100000,
+    "nodes_in_tree": 7659,
+    "primsum": 100000,
+    "n_mean": 46.4771,
+    "l_mean": 153.745,
+    "q_mean": 209.867,
+    "nl_max": 285
+   }
+  }
+ }
+}

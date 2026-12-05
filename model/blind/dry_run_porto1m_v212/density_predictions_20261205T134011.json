@@ -1,0 +1,28 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v212",
+ "ts": "20261205T134011",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "N": 1000000,
+ "ks": [
+  50
+ ],
+ "T": 3.0,
+ "sample": 20000,
+ "seed": 9,
+ "rule": "RT beats hubs if p99/median is below T",
+ "meaning": "\"RT\" is the faster of RTNN and TrueKNN, device scope as F247; \"hubs\" is CLOVER hubs.",
+ "T_origin": "T = 3 was chosen on 2026-12-03, before any blind dataset, from the six sets of F517 at K 50 (uniform 1M, dragon, Manuscript 1.1 to 1.5, where RT wins; Porto 1M, Gowalla, Glove 3D 5 to 58). The six were looked at after their results were known: T is not fitted blind and is not evidence on those sets.",
+ "rule_sha12": "d39cd63d0ea5",
+ "repo_head": "044f0fa",
+ "tool_sha12": "9218de0ace09",
+ "pred": {
+  "50": {
+   "median": 0.000101829,
+   "p99": 0.00565193,
+   "ratio": 55.5041,
+   "call": "hubs beats RT"
+  }
+ }
+}

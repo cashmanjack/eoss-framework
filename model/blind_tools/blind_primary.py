@@ -1,5 +1,6 @@
 """Blind test, PRIMARY version (model v1-S, calibrated; model/FROZEN.md) for RTNN, TrueKNN and Arkade, plus the relative rows R1 and R2. Rule: model/blind/RULE.md.
 
+    blind_primary.py preflight NAME --data D [same]            (everything the later steps need; calibrate runs it first, RULE.md 2.11)
     blind_primary.py calibrate NAME --data D [--mappings rtnn,trueknn,arkade] [--ks 50] [--tk-k 16] [--dry-run]
     blind_primary.py predict   NAME --data D [same]            (CPU only; needs the committed and pushed calibration file)
     blind_primary.py measure   NAME --data D [same]            (full runs; needs committed and pushed calibration AND prediction files)
@@ -25,30 +26,31 @@ REUSE_PAR = [0.9217759653897342, 1.2142384778735833, 474.7808440960617, 2.096519
 RP = TP + '/blind/rp'; DUMPS = TP + '/blind/dumps'
 
 def args():
-    ap = argparse.ArgumentParser(); ap.add_argument('step', choices=['calibrate', 'predict', 'measure', 'score', 'r2check']); ap.add_argument('name')
+    ap = argparse.ArgumentParser(); ap.add_argument('step', choices=['preflight', 'calibrate', 'predict', 'measure', 'score', 'r2check']); ap.add_argument('name')
     ap.add_argument('--data'); ap.add_argument('--mappings', default='rtnn,trueknn,arkade'); ap.add_argument('--ks', default='50'); ap.add_argument('--tk-k', type=int, default=16)
     ap.add_argument('--gpu', default='1'); ap.add_argument('--sm', default=None); ap.add_argument('--dry-run', action='store_true'); ap.add_argument('--no-push', action='store_true'); ap.add_argument('--no-commit', action='store_true')
-    ap.add_argument('--rtnn', action='append', default=[], help='K=real build'); ap.add_argument('--rtnn-stub', action='append', default=[], help='K=stub build')
+    ap.add_argument('--rtnn', action='append', default=[], help='K=real build'); ap.add_argument('--rtnn-stub', action='append', default=[], help='K=stub build'); ap.add_argument('--rtnn-cal', action='append', default=[], help='K=no termination build (CP-RTNN, RULE.md 2.12)')
     ap.add_argument('--tk-bin', default=TP + '/div1/tk/ark/b/sample03-trueknn'); ap.add_argument('--ark-probe', default=TP + '/blind/ark_probe/sample01-knn')
     ap.add_argument('--ark-ref', default=TP + '/base_data/ark2e5.txt'); ap.add_argument('--queries'); ap.add_argument('--r0', type=float)   # r2check only
 
     a = ap.parse_args()
-    if not a.rtnn: a.rtnn = ['50=' + bc.clean_rtnn(50)]
-    if not a.rtnn_stub: a.rtnn_stub = ['50=' + bc.clean_rtnn(50, stub=True)]
+    if not a.rtnn: a.rtnn = ['%d=%s' % (K, bc.clean_rtnn(K)) for K in map(int, a.ks.split(','))]
+    if not a.rtnn_stub: a.rtnn_stub = ['%d=%s' % (K, bc.clean_rtnn(K, stub=True)) for K in map(int, a.ks.split(','))]
+    if not a.rtnn_cal: a.rtnn_cal = ['%d=%s' % (K, bc.clean_rtnn(K, cal=True)) for K in map(int, a.ks.split(','))]
     return a
 A = args(); os.environ['BASE_GPU'] = A.gpu
 sys.path.insert(0, os.path.join(bc.REPO, 'ttu', 'bench', 'Base_1')); import base_common as B
 LABEL = 'DRY RUN' if A.dry_run else 'BLIND'
 OUT = os.path.join(bc.REPO, 'model', 'blind', ('dry_run_' if A.dry_run else '') + A.name)
 KS = [int(k) for k in A.ks.split(',')]; MAPS = [m for m in A.mappings.split(',') if m]
-RT = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn}; RTS = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn_stub}
-RTNN_BUILDS = {'%s K %d' % (kind, K): bc.require_clean(p) for kind, d in (('real', RT), ('stub', RTS)) for K, p in d.items()} if A.step not in ('score', 'r2check') else {}
+RT = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn}; RTS = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn_stub}; RTC = {int(s.split('=')[0]): s.split('=', 1)[1] for s in A.rtnn_cal}
+RTNN_BUILDS = {'%s K %d' % (kind, K): bc.require_clean(p) for kind, d in (('real', RT), ('stub', RTS), ('cal', RTC)) for K, p in d.items()} if A.step not in ('score', 'r2check') else {}
 TS = time.strftime('%Y%m%dT%H%M%S'); SCR = '/dev/shm/blind_%s_%d' % (A.name, os.getpid())
 
 # ---------------------------------------------------------------- data and replay (CPU)
 def load(path):
     rows = [l.replace(',', ' ').split() for l in open(path).read().splitlines() if l.strip()]
-    return np.array(rows, dtype=np.float64)
+    return np.array(rows, dtype=np.float64).astype(np.float32).astype(np.float64)   # RULE.md: float32 widened to float64
 def radius99(tree, pts, K, seed=5, nq=3000):                       # RULE.md radius rule (F245), identical to blind_pipeline.radius99
     q = pts[np.random.default_rng(seed).choice(len(pts), min(nq, len(pts)), replace=False)]
     d, _ = tree.query(q, k=K + 1, workers=-1); return float(np.quantile(d[:, K], 0.99))
@@ -185,24 +187,27 @@ def reorder_features(K, cfg, nsm):
 def cal_rtnn(pts, N, doc):
     out = {}; tree = cKDTree(pts)
     for K in KS:
-        if K not in RT or K not in RTS: out[str(K)] = dict(missing='no real or stub build for K %d' % K); continue
+        if K not in RTC or K not in RTS: out[str(K)] = dict(missing='no calibration or stub build for K %d' % K); continue
         r = nine(radius99(tree, pts, K)); nq = min(N, max(int(round(0.02 * N)), 50000)); idx = np.sort(np.random.default_rng(SEEDS['rtnn_sample']).choice(N, nq, replace=False))   # RULE.md 2.2
         src, spts = rtnn_input(); lines = open(src).read().splitlines(); qf = '%s_rtnn_q%d.csv' % (SCR, K); write(qf, '\n'.join(lines[i] for i in idx) + '\n')
         cube = cube_len(tree, pts[idx], r); Cm = float(cube.mean()); sph = tree.query_ball_point(pts[idx], r, return_length=True, workers=-1).astype(float)
         Ce = np.where(sph > K, K * (cube + 1) / (sph + 1), cube); Cem = float(Ce.mean()); res = {}      # called candidates (F116 rule), FROZEN.md revision 1 of variant S
-        checks = {kind: rtnn_check(exe, r, K, qfile=qf, qpts=spts[idx]) for kind, exe in (('real', RT[K]), ('stub', RTS[K]))}      # before any timed run
-        for kind, exe in (('real', RT[K]), ('stub', RTS[K])):
+        checks = {kind: rtnn_check(exe, r, K, qfile=qf, qpts=spts[idx]) for kind, exe in (('cal', RTC[K]), ('stub', RTS[K]))}      # before any timed run
+        for kind, exe in (('cal', RTC[K]), ('stub', RTS[K])):
             runs = []
             for i in range(3):
                 x = run([exe, '-f', src, '-q', qf, '-r', repr(r), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0'], os.path.dirname(exe), {'RTNN_DRAM_GB': '11.5958'}, 300)
                 txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); runs.append(x)
                 if x['rc'] != 0 or x['search_ms'] is None: break
             res[kind] = dict(load_check=checks[kind], runs=runs, median_ms=med([x['search_ms'] for x in runs if x['rc'] == 0]), full_clock=full_clock(runs))
-        os.remove(qf); Tr, Ts = res['real']['median_ms'], res['stub']['median_ms']
-        if Tr is None or Ts is None: out[str(K)] = dict(failed=True, radius=r, runs=res); continue
-        sm = doc['sm']; raw = (Tr - Ts) * 1e-3 * sm * CLK / (nq * 1.10 * Cem); cbS = max(0.0, raw)
-        out[str(K)] = dict(radius=r, nq=nq, mean_cube_sub=six(Cm), mean_called_sub=six(Cem), denominator='1.10 x mean called candidates (revision 1)', T_real_ms=Tr, T_stub_ms=Ts, cb_S_raw=six(raw), cb_S=six(cbS), floor_binds=bool(raw < 0), d_S=six(max(cbS - CBREF, -4.9)), runs=res)
-        print('RTNN K %d: sample %d queries real %.4f stub %.4f ms -> cbS %.3f d_S %.3f' % (K, nq, Tr, Ts, cbS, out[str(K)]['d_S']), flush=True)
+        os.remove(qf); Tc, Ts = res['cal']['median_ms'], res['stub']['median_ms']
+        if Tc is None or Ts is None: out[str(K)] = dict(failed=True, radius=r, runs=res); continue
+        sm = doc['sm']; raw = (Tc - Ts) * 1e-3 * sm * CLK / (nq * 1.10 * Cm)      # RULE.md 2.12: both builds call every box point
+        row = dict(radius=r, nq=nq, mean_cube_sub=six(Cm), mean_called_sub=six(Cem), denominator='1.10 x mean box count (revision 2.12)', T_cal_ms=Tc, T_stub_ms=Ts, cb_S_raw=six(raw), runs=res)
+        if raw <= 0: row.update(invalid=True, invalid_reason='callback cost would clamp to 0 (revision 2.11)')
+        else: row.update(cb_S=six(raw), d_S=six(raw - CBREF))
+        out[str(K)] = row
+        print('RTNN K %d: sample %d queries cal %.4f stub %.4f ms -> raw cb %.3f, %s' % (K, nq, Tc, Ts, raw, 'INVALID' if raw <= 0 else 'd_S %.3f' % row['d_S']), flush=True)
     return out
 def cal_tk(pts, N, doc):
     tree = cKDTree(pts); r0 = r0_rule(tree, pts); k = A.tk_k; m = max(5000, int(round(0.02 * N))); idx = np.sort(np.random.default_rng(SEEDS['tk_sample']).choice(N, min(m, N), replace=False))
@@ -238,8 +243,59 @@ def cal_ark(pts, N, doc):
     print('Arkade: radius %.5g, reference T_ref %s ms F_ref %s, sample F_s %s (x%.0f)' % (R, T_ref, F_ref, F_s, nq / ns), flush=True)
     return dict(r0=six(r0), radius=six(R), queries=nq, sample_queries=ns, T_ref_ms=T_ref, F_ref=F_ref, F_sample=F_s, F_d=F_s * nq / ns if F_s else None, reference_runs=ref, sample_runs=runs,
                 full_clock=full_clock(ref + runs), failed=None in (T_ref, F_ref, F_s))
+def do_preflight():
+    """RULE.md revision 2.11: refuse before a calibration exists. The only GPU work on the new data is the load check (allowed list, item 4: no timing, output discarded)."""
+    import shutil
+    need_data(); bc.verify_frozen(); bc.verify_frozen_v2(); bc.verify_frozen_v3(); t0 = time.time()
+    def stop(m): raise SystemExit('PREFLIGHT REFUSED: ' + m)
+    if os.path.isdir(OUT) and any(f.startswith(('calibration_', 'primary_', 'measured_')) for f in os.listdir(OUT)): stop('%s already holds calibration, prediction or measured files' % OUT)
+    # data and coordinate type
+    _, p32 = bc.read_source(A.data); pts = load(A.data); N = len(pts)
+    if not np.array_equal(pts.astype(np.float32), p32) or not np.array_equal(pts, p32.astype(np.float64)): stop('coordinates are not the float32 values of the file')
+    if N < max(KS + [A.tk_k, 50]) + 1: stop('only %d points' % N)
+    sm = bc.sm_for(A.gpu, A.sm); tree = cKDTree(pts); radii = {str(K): nine(radius99(tree, pts, K)) for K in KS}
+    if 'rtnn' in MAPS:
+        for ver in ('v2', 'v3'): bc.need_v2(OUT, LABEL, bc.sha12(A.data), radii, ver=ver)
+    # sizes
+    size = os.path.getsize(A.data); free = shutil.disk_usage('/dev/shm').free
+    if free < 20 * size + (1 << 30): stop('/dev/shm has %d bytes free' % free)
+    need = 2 * len(KS) * 250 * N if 'rtnn' in MAPS else 0
+    q = bc.sh(['quota', '-w']).stdout.split('\n'); f = [l.split() for l in q if l.startswith('min.')]
+    if f and (int(f[0][2].rstrip('*')) - int(f[0][1].rstrip('*'))) * 1024 < need + (1 << 29): stop('home quota: the BVH dumps need about %d bytes' % need)
+    # builds
+    exes = []
+    if 'rtnn' in MAPS:
+        for K in KS:
+            for kind, d in (('real', RT), ('stub', RTS), ('cal', RTC)):
+                if K not in d: stop('no %s build for K %d' % (kind, K))
+                bc.require_clean(d[K]); exes.append(d[K])
+            if os.path.exists(dump_dir(K, 'sorted')) or os.path.exists(dump_dir(K, 'unsorted')): stop('dump directory of K %d exists' % K)
+        for n in ('assign', 'replay_aabb', 'reuse_aabb'): exes.append(RP + '/' + n)
+    if 'trueknn' in MAPS: exes.append(A.tk_bin)
+    if 'arkade' in MAPS:
+        exes.append(A.ark_probe)
+        if not os.path.exists(A.ark_ref): stop('Arkade reference file missing')
+        ark_inputs(pts, N)
+    for e in exes:
+        if not os.access(e, os.X_OK): stop('missing or not executable: ' + e)
+        if 'not found' in bc.sh(['ldd', e], env=B.env()).stdout: stop('unresolved library: ' + e)
+    warm_ready(); knn_builds()
+    if not shutil.which('ncu', path=B.env()['PATH']): stop('ncu not found')
+    if 'RmProfilingAdminOnly: 0' not in open('/proc/driver/nvidia/params').read(): stop('ncu needs admin on this machine')
+    B.idle_check()
+    # load checks (RULE.md item 2.4)
+    checks = 0
+    if 'rtnn' in MAPS:
+        src, spts = rtnn_input(); nq = min(N, max(int(round(0.02 * N)), 50000)); idx = np.sort(np.random.default_rng(SEEDS['rtnn_sample']).choice(N, nq, replace=False))
+        lines = open(src).read().splitlines(); qf = SCR + '_preflight_q.csv'; write(qf, '\n'.join(lines[i] for i in idx) + '\n'); atexit.register(lambda: os.path.exists(qf) and os.remove(qf))
+        for K in KS:
+            r = radii[str(K)]
+            rtnn_check(RT[K], r, K); rtnn_check(RT[K], r, K, flags=['-qs', '0', '-ps', '0']); checks += 2
+            for exe in (RTC[K], RTS[K]): rtnn_check(exe, r, K, qfile=qf, qpts=spts[idx]); checks += 1
+        os.remove(qf)
+    print('PREFLIGHT PASS: %d points, SM %d, radii %s, %d programs, %d load checks, %.0f s' % (N, sm, radii, len(exes), checks, time.time() - t0), flush=True)
 def do_calibrate():
-    need_data(); bc.verify_frozen(); os.makedirs(OUT, exist_ok=True)
+    do_preflight(); os.makedirs(OUT, exist_ok=True)
     if any(f.startswith('calibration_') for f in os.listdir(OUT)): raise SystemExit('%s already has a calibration: the sample procedures run once per dataset (RULE.md)' % OUT)
     warm_ready(); pts = load(A.data); N = len(pts); doc = common_doc('calibrate'); doc.update(N=N, ks=KS, tk_k=A.tk_k, mappings=MAPS)
     if 'rtnn' in MAPS: doc['rtnn'] = cal_rtnn(pts[:, :3], N, doc); doc['rtnn_dumps'] = dump_all(pts[:, :3], N, doc['rtnn'])
@@ -252,10 +308,12 @@ def pred_rtnn(pts, N, cal, sm):
     m1.SM = sm; tree = cKDTree(pts); out = {}
     for K in KS:
         c = cal['rtnn'].get(str(K), {})
-        if c.get('failed') or 'd_S' not in c: out[str(K)] = dict(missing='no calibration for K %d' % K); continue
+        if c.get('failed') or 'radius' not in c: out[str(K)] = dict(missing='no calibration for K %d' % K); continue
         r = nine(radius99(tree, pts, K)); C, S = m1.replay_counts(pts, r, tree)
-        p = m1.predict(N, K, C, S, c['d_S']); u = m1.predict(N, K, C, S, 0.0)
-        out[str(K)] = dict(radius=r, d_S=c['d_S'], primary_ms=six(p['ms']), thr_ms=six(p['thr_ms']), chain_ms=six(p['chain_ms']), mean_q=six(p['mean_q']), secondary_uncalibrated_ms=six(u['ms']))
+        u = m1.predict(N, K, C, S, 0.0); out[str(K)] = dict(radius=r, secondary_uncalibrated_ms=six(u['ms']), mean_q=six(u['mean_q']))
+        if 'd_S' in c:
+            p = m1.predict(N, K, C, S, c['d_S']); out[str(K)].update(d_S=c['d_S'], primary_ms=six(p['ms']), thr_ms=six(p['thr_ms']), chain_ms=six(p['chain_ms']))
+        else: out[str(K)].update(invalid=True, invalid_reason=c.get('invalid_reason'))
         dm = cal.get('rtnn_dumps', {}).get(str(K), {})
         if dm.get('sorted', {}).get('ok') and dm.get('unsorted', {}).get('ok'):
             fs, fu = reorder_features(K, 'sorted', sm), reorder_features(K, 'unsorted', sm)
@@ -292,7 +350,7 @@ def do_predict():
     L = ['# %s: PRIMARY (calibrated v1-S) predictions for %s, %s, before any full run\n' % (LABEL, A.name, TS)]
     if A.dry_run: L.append('**DRY RUN: the dataset was measured before. Tests the tools and procedures, not the model. Not a blind result.**\n')
     L.append('Data %s (%d points, sha256 prefix %s), SM %d, clock 2.5e9, calibration file %s (commit %s), rule hash %s.\n' % (doc['data'], N, doc['data_sha256_12'], sm, doc['calibration_file'], why, doc['rule_sha12']))
-    for K, v in doc.get('rtnn', {}).items(): L.append('- RTNN K %s: primary %s ms (d_S %s, radius %s); secondary uncalibrated %s ms' % (K, v.get('primary_ms'), v.get('d_S'), v.get('radius'), v.get('secondary_uncalibrated_ms')) if 'primary_ms' in v else '- RTNN K %s: missing (%s)' % (K, v.get('missing')))
+    for K, v in doc.get('rtnn', {}).items(): L.append('- RTNN K %s: primary %s ms (d_S %s, radius %s); secondary uncalibrated %s ms' % (K, v.get('primary_ms'), v.get('d_S'), v.get('radius'), v.get('secondary_uncalibrated_ms')) if 'primary_ms' in v else '- RTNN K %s: calibrated row INVALID (%s); secondary uncalibrated %s ms' % (K, v.get('invalid_reason'), v.get('secondary_uncalibrated_ms')) if v.get('invalid') else '- RTNN K %s: missing (%s)' % (K, v.get('missing')))
     if 'trueknn' in doc: L.append('- TrueKNN k %s: primary %s ms over %d rounds' % (doc['trueknn'].get('k'), doc['trueknn'].get('primary_ms'), len(doc['trueknn'].get('rounds', []))))
     if 'arkade' in doc: L.append('- Arkade: primary %s ms (A %s, B %s), radius %s' % (doc['arkade'].get('primary_ms'), doc['arkade'].get('A_ms'), doc['arkade'].get('B_ms'), doc['arkade'].get('radius')))
     L.append('- Relative R1 (Arkade pinned over device kernel time): %s; R2 (kNN register heap over original): %s; R3 (RTNN unsorted over sorted kernel time) by K: %s' % (doc['relative']['R1_pinned_over_device'], REG_SPEEDUP, doc['relative']['R3_rtnn_unsorted_over_sorted']))
@@ -303,7 +361,7 @@ def meas_rtnn(pred):
     out = {}
     for K in KS:
         p = pred['rtnn'].get(str(K), {})
-        if 'primary_ms' not in p or K not in RT: out[str(K)] = dict(missing='no prediction or build'); continue
+        if 'radius' not in p or K not in RT: out[str(K)] = dict(missing='no prediction or build'); continue
         src, _ = rtnn_input(); checks = dict(sorted=rtnn_check(RT[K], p['radius'], K), unsorted=rtnn_check(RT[K], p['radius'], K, flags=['-qs', '0', '-ps', '0']))
         runs = []
         for i in range(3):
@@ -315,7 +373,7 @@ def meas_rtnn(pred):
             x = run_m([RT[K], '-f', src, '-r', repr(p['radius']), '-k', str(K), '-p', '0', '-s', '0', '-m', '0', '-d', '0', '-qs', '0', '-ps', '0'], os.path.dirname(RT[K]), {'RTNN_DRAM_GB': '11.5958'}, 900)
             txt = strip(x); x['search_ms'] = t_rtnn(txt, 'search compute'); m_ = re.search(r'KERNEL queries \d+ ms ([0-9.]+)', txt); x['kernel_ms'] = float(m_.group(1)) if m_ else None; uns.append(x)
             if x['rc'] != 0 or x['kernel_ms'] is None: break
-        out[str(K)] = dict(load_check=checks, runs=runs, median_ms=med([x['search_ms'] for x in runs if bc.used(x)]), full_clock=all(any(bc.used(x) for x in y) for y in (runs, uns)), excluded_below_full_clock=bc.n_excluded(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]),
+        out[str(K)] = dict(load_check=checks, runs=runs, median_ms=med([x['search_ms'] for x in runs if bc.used(x)]), full_clock=bc.all_full(runs) and bc.all_full(uns), below_full_clock=bc.n_below(runs + uns), kernel_sorted_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]),
                            unsorted_runs=uns, kernel_unsorted_ms=med([x['kernel_ms'] for x in uns if bc.used(x)]))
     return out
 def meas_tk(pred, N):
@@ -324,14 +382,14 @@ def meas_tk(pred, N):
         o = '%s_tkfull%d.out' % (SCR, i); x = run_m([A.tk_bin, A.data, str(N), '3', repr(r0), str(k), o], os.path.dirname(A.tk_bin), None, 3600); txt = strip(x); x.update(tk_parse(txt)); runs.append(x)
         try: os.remove(o)
         except OSError: pass
-    return dict(runs=runs, median_ms=med([x['gt_span_sum_ms'] for x in runs if bc.used(x) and x['rounds_n']]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
+    return dict(runs=runs, median_ms=med([x['gt_span_sum_ms'] for x in runs if bc.used(x) and x['rounds_n']]), full_clock=bc.all_full(runs), below_full_clock=bc.n_below(runs))
 def meas_ark(pts, N, pred):
     p2, tree, Q, r0, R = ark_inputs(pts, N); f = '%s_ark_full.txt' % SCR; ark_file(p2, p2[Q], f); out = {}
     for name, ex in (('device', {'DEVOUT': '1', 'CB_OFF': '1'}), ('pinned', {'CB_OFF': '1'})):
         runs = []
         for i in range(3):
             x = run_m([A.ark_probe, f, str(N), str(len(Q)), repr(R)], os.path.dirname(A.ark_probe), ex, 900); txt = strip(x); x.update(ark_parse(txt)); runs.append(x)
-        out[name] = dict(runs=runs, median_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
+        out[name] = dict(runs=runs, median_ms=med([x['kernel_ms'] for x in runs if bc.used(x)]), full_clock=bc.all_full(runs), below_full_clock=bc.n_below(runs))
     os.remove(f); return out
 def ncu_launch_ns(txt):
     """Sum of gpu__time_duration over all optixLaunch kernels in an ncu --csv output (ns)."""
@@ -346,7 +404,7 @@ def knn_builds():
     mk = os.path.join(bc.REPO, 'ttu', 'bench', 'Knn_3', 'make.py'); sp = importlib.util.spec_from_file_location('knnmake', mk); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
     out = {}; info = dict(make_sha12=bc.sha12(mk))
     for name, v in (('original', 'fixed'), ('register_heap', 'fixedreg')):
-        d = '%s_knn_%s' % (SCR, v); atexit.register(shutil.rmtree, d, True); out[name] = M.make(d, v)
+        d = '%s_knn_%s' % (SCR, v); shutil.rmtree(d, ignore_errors=True); atexit.register(shutil.rmtree, d, True); out[name] = M.make(d, v)
         info[name] = dict(variant=v, host_sha12=bc.sha12(d + '/knn_host'), ptx_sha12=bc.sha12(d + '/knn.ptx'))
     return out, info
 def meas_knn_runs(data, queries, r0):
@@ -357,7 +415,7 @@ def meas_knn_runs(data, queries, r0):
         for i in range(3):
             x = run_m(['ncu', '--clock-control', 'none', '--cache-control', 'none', '--kernel-name', 'regex:optixLaunch', '--metrics', 'gpu__time_duration.sum', '--csv', '--print-units', 'base', d + '/knn_host', data, queries, '16', repr(r0)],
                     d, {'TMPDIR': HOME + '/ncutmp'}, 1800); txt = strip(x); x.update(ncu_launch_ns(txt)); runs.append(x)
-        out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if bc.used(x)]), full_clock=any(bc.used(x) for x in runs), excluded_below_full_clock=bc.n_excluded(runs))
+        out[name] = dict(runs=runs, median_ms=med([x['launch_sum_ms'] for x in runs if bc.used(x)]), full_clock=bc.all_full(runs), below_full_clock=bc.n_below(runs))
     return out
 def meas_knn(pts, N, pred):
     cal = json.load(open(latest('calibration_'))); r0 = cal['trueknn']['r0'] if 'trueknn' in cal else r0_rule(cKDTree(pts[:, :3]), pts[:, :3])
@@ -387,12 +445,13 @@ def do_measure():
     mj = os.path.join(OUT, 'primary_measured_%s.json' % TS); wjson(mj, doc); print('COMMIT (measured):', commit([mj], 'full measurements for %s (after the committed calibration and predictions)' % A.name), flush=True)
 
 # ---------------------------------------------------------------- score (CPU)
-def row(version, label, pred, meas):
+def row(version, label, pred, meas, below=0, invalid=False):
+    if invalid: return dict(version=version, row=label, predicted=None, measured=meas, missing=True, invalid=True, below_full_clock=below)
     if pred is None or meas is None or pred <= 0: return dict(version=version, row=label, predicted=pred, measured=meas, missing=True)
-    r = meas / pred; return dict(version=version, row=label, predicted=six(pred), measured=six(meas), ratio=six(r), ln_ratio=six(math.log(r)), inside_2=0.5 <= r <= 2.0)
+    r = meas / pred; return dict(version=version, row=label, predicted=six(pred), measured=six(meas), ratio=six(r), ln_ratio=six(math.log(r)), inside_2=0.5 <= r <= 2.0, below_full_clock=below)
 def summary(rows):
     have = [r for r in rows if not r.get('missing')]; ln = [r['ln_ratio'] for r in have]
-    return dict(rows=len(rows), measured_rows=len(have), missing=len(rows) - len(have), inside_factor_2=sum(r['inside_2'] for r in have), rms_ln_ratio=six(math.sqrt(sum(x * x for x in ln) / len(ln))) if ln else None,
+    return dict(rows=len(rows), measured_rows=len(have), missing=len(rows) - len(have), invalid=sum(bool(r.get('invalid')) for r in rows), flagged_low_clock=sum(bool(r.get('below_full_clock')) for r in have), inside_factor_2=sum(r['inside_2'] for r in have), rms_ln_ratio=six(math.sqrt(sum(x * x for x in ln) / len(ln))) if ln else None,
                 median_abs_ln_ratio=six(statistics.median(abs(x) for x in ln)) if ln else None, worst_ratio=six(max((max(r['ratio'], 1 / r['ratio']) for r in have), default=0.0)) if have else None)
 def do_score():
     pf, mf = latest('primary_predictions_'), latest('primary_measured_')
@@ -401,18 +460,18 @@ def do_score():
     if P['label'] != M['label'] or M['predictions_file'] != os.path.relpath(pf, bc.REPO): raise SystemExit('measured file was taken against a different predictions file')
     rows = []
     for K, v in P.get('rtnn', {}).items():
-        m = M.get('rtnn', {}).get(K, {}).get('median_ms')
-        rows.append(row('SECONDARY (calibration row v1-S, radius mode)', 'RTNN K%s' % K, v.get('primary_ms'), m)); rows.append(row('SECONDARY (uncalibrated v1)', 'RTNN K%s' % K, v.get('secondary_uncalibrated_ms'), m))
-    if 'trueknn' in P: rows.append(row('PRIMARY', 'TrueKNN k%s' % P['trueknn'].get('k'), P['trueknn'].get('primary_ms'), M.get('trueknn', {}).get('median_ms')))
-    if 'arkade' in P: rows.append(row('PRIMARY', 'Arkade', P['arkade'].get('primary_ms'), M.get('arkade', {}).get('device', {}).get('median_ms')))
+        e = M.get('rtnn', {}).get(K, {}); m = e.get('median_ms'); b = bc.n_below(e.get('runs', []))
+        rows.append(row('SECONDARY (calibration row v1-S, radius mode)', 'RTNN K%s' % K, v.get('primary_ms'), m, b, v.get('invalid', False))); rows.append(row('SECONDARY (uncalibrated v1)', 'RTNN K%s' % K, v.get('secondary_uncalibrated_ms'), m, b))
+    if 'trueknn' in P: rows.append(row('PRIMARY', 'TrueKNN k%s' % P['trueknn'].get('k'), P['trueknn'].get('primary_ms'), M.get('trueknn', {}).get('median_ms'), M.get('trueknn', {}).get('below_full_clock', 0)))
+    if 'arkade' in P: rows.append(row('PRIMARY', 'Arkade', P['arkade'].get('primary_ms'), M.get('arkade', {}).get('device', {}).get('median_ms'), M.get('arkade', {}).get('device', {}).get('below_full_clock', 0)))
     rel = []
     if 'arkade' in P and P['arkade'].get('R1_pinned_over_device') and M.get('arkade'):
-        d, p = M['arkade']['device']['median_ms'], M['arkade']['pinned']['median_ms']; rel.append(row('RELATIVE', 'R1 Arkade pinned over device', P['arkade']['R1_pinned_over_device'], p / d if d and p else None))
+        d, p = M['arkade']['device']['median_ms'], M['arkade']['pinned']['median_ms']; rel.append(row('RELATIVE', 'R1 Arkade pinned over device', P['arkade']['R1_pinned_over_device'], p / d if d and p else None, M['arkade']['device']['below_full_clock'] + M['arkade']['pinned']['below_full_clock']))
     for K, v in P.get('rtnn', {}).items():
         if v.get('R3_unsorted_over_sorted'):
             m_ = M.get('rtnn', {}).get(K, {}); us, so = m_.get('kernel_unsorted_ms'), m_.get('kernel_sorted_ms')
-            rel.append(row('RELATIVE', 'R3 RTNN K%s unsorted over sorted kernel time' % K, v['R3_unsorted_over_sorted'], us / so if us and so else None))
-    o, g = M['knn']['original']['median_ms'], M['knn']['register_heap']['median_ms']; rel.append(row('RELATIVE', 'R2 kNN register heap speedup', REG_SPEEDUP, o / g if o and g else None))
+            rel.append(row('RELATIVE', 'R3 RTNN K%s unsorted over sorted kernel time' % K, v['R3_unsorted_over_sorted'], us / so if us and so else None, m_.get('below_full_clock', 0)))
+    o, g = M['knn']['original']['median_ms'], M['knn']['register_heap']['median_ms']; rel.append(row('RELATIVE', 'R2 kNN register heap speedup', REG_SPEEDUP, o / g if o and g else None, M['knn']['original']['below_full_clock'] + M['knn']['register_heap']['below_full_clock']))
     prim = [r for r in rows if r['version'] == 'PRIMARY']; sec = [r for r in rows if r['version'].startswith('SECONDARY')]
     ps = open(os.path.join(bc.REPO, 'model', 'blind', 'PASS.md')).read(); passset = 'STATUS: SET' in ps
     doc = dict(label=P['label'], name=A.name, predictions=os.path.basename(pf), measured=os.path.basename(mf), rows=rows + rel, summary=dict(primary=summary(prim), secondary=summary(sec), relative=summary(rel)), pass_md_status='SET' if passset else 'UNSET: no verdict printed',
@@ -420,16 +479,16 @@ def do_score():
     sj = os.path.join(OUT, 'primary_scores_%s.json' % TS); sm_ = os.path.join(OUT, 'primary_scores_%s.md' % TS); wjson(sj, doc)
     L = ['# %s: scores for %s (primary, secondary, relative)\n' % (P['label'], A.name)]
     if P['label'] == 'DRY RUN': L.append('**DRY RUN: tests the tools and procedures only; not a blind result.**\n')
-    L.append('| version | row | predicted | measured | ratio | inside 2x |\n|---|---|---|---|---|---|')
-    for r in rows + rel: L.append('| %s | %s | %s | %s | %s | %s |' % (r['version'], r['row'], r.get('predicted'), r.get('measured'), r.get('ratio', '-'), 'missing' if r.get('missing') else ('yes' if r['inside_2'] else 'no')))
-    for k, s in doc['summary'].items(): L.append('\n%s: rows %d, measured %d, missing %d, inside 2x %d, rms ln ratio %s, median |ln| %s, worst ratio %s' % (k, s['rows'], s['measured_rows'], s['missing'], s['inside_factor_2'], s['rms_ln_ratio'], s['median_abs_ln_ratio'], s['worst_ratio']))
+    L.append('| version | row | predicted | measured | ratio | inside 2x | runs below full clock |\n|---|---|---|---|---|---|---|')
+    for r in rows + rel: L.append('| %s | %s | %s | %s | %s | %s | %s |' % (r['version'], r['row'], r.get('predicted'), r.get('measured'), r.get('ratio', '-'), 'INVALID' if r.get('invalid') else 'missing' if r.get('missing') else ('yes' if r['inside_2'] else 'no'), r.get('below_full_clock') or '-'))
+    for k, s in doc['summary'].items(): L.append('\n%s (invalid %d, flagged for low clock %d)' % (k, s['invalid'], s['flagged_low_clock'])); L.append('%s: rows %d, measured %d, missing %d, inside 2x %d, rms ln ratio %s, median |ln| %s, worst ratio %s' % (k, s['rows'], s['measured_rows'], s['missing'], s['inside_factor_2'], s['rms_ln_ratio'], s['median_abs_ln_ratio'], s['worst_ratio']))
     L.append('\nPASS.md: %s. All timed runs at full clock: %s.' % (doc['pass_md_status'], doc['all_runs_full_clock']))
     ex_ = []
     def count_(x):
         if isinstance(x, dict):
-            if 'excluded_below_full_clock' in x: ex_.append(x['excluded_below_full_clock'])
+            if 'below_full_clock' in x: ex_.append(x['below_full_clock'])
             for v in x.values(): count_(v)
-    count_(M); L.append('Runs excluded for staying below full clock after %d attempts (not used in any median): %d.' % (bc.CLOCK_TRIES, sum(ex_)))
+    count_(M); L.append('Runs that stayed below full clock after %d attempts (kept, used and flagged): %d.' % (bc.CLOCK_TRIES, sum(ex_)))
     write(sm_, '\n'.join(L) + '\n'); print('\n'.join(L)); print('COMMIT (scores):', commit([sj, sm_], 'primary scores for %s' % A.name), flush=True)
 def _clock_flags(M):
     f = []
@@ -441,4 +500,4 @@ def _clock_flags(M):
             for v in x: walk(v)
     walk(M); return f or [False]
 
-{'calibrate': do_calibrate, 'predict': do_predict, 'measure': do_measure, 'score': do_score, 'r2check': do_r2check}[A.step]()
+{'preflight': do_preflight, 'calibrate': do_calibrate, 'predict': do_predict, 'measure': do_measure, 'score': do_score, 'r2check': do_r2check}[A.step]()

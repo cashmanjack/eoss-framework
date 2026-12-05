@@ -236,3 +236,41 @@ revision 2.9. No other row, constant or procedure changed. Check on the known in
 ```
 e014e8f3bad6  model/blind_tools/blind_primary.py
 ```
+
+## Revision, 2026-12-05 (revision 2.11, triton, before any blind dataset exists): coordinate type, preflight, pull before push, clock rows, clamped callback cost; written before the code
+
+Asked for by Jack, 2026-12-05, after the dry run of F574. No blind data has been seen: there is no calibration, prediction or measured file for any new dataset. The text above is kept as written.
+No constant, model form, seed, sample size, radius rule or scoring threshold changes.
+
+1. **Coordinates.** `blind_primary.py` uses the rule's own type: float32 values widened to float64, in every step. This is a tool fix, not a change of the rule.
+2. **Preflight.** A new step `blind_primary.py preflight` checks everything the later steps need and refuses before a calibration exists. `calibrate` runs it first and stops if it refuses. It checks: the data file (strict reader of item 2.4.1, enough points
+   for every K and for the Arkade queries); the coordinate type (the radius of every K, computed as the primary tool computes it, equals the radius in the committed and pushed v2 and v3 predictions); sizes (free space for the sample files and the BVH dumps);
+   builds (every program and helper the later steps run exists, RTNN builds are clean, the kNN programs compile, the warm kernel builds, ncu is present and usable, the SM count is known, no frozen file changed, no calibration or dump directory exists already);
+   and the RTNN load check of item 2.4 for every RTNN build and K. The load check is the only GPU work that touches the new data: it is item 2.4.4 of the allowed list (no timing, output discarded). TrueKNN, Arkade and kNN are not run on the data.
+3. **Pull before push.** Every tool that commits merges origin/main (never a rebase) before it pushes, and refuses if the merge does not succeed.
+4. **Clock.** A warmup kernel runs before every timed run of the measure steps (as the tools already did; now part of the rule). A run that misses the full clock threshold is repeated as before, at most 4 attempts. **If the last attempt still misses, it is kept,
+   used in the median, and counted and flagged in its row.** No run and no row is dropped for the clock. This replaces the exclusion in items 2 of revision 2.6.
+5. **Clamped callback cost.** If the measured real minus stub difference gives a callback cost of zero or less (it would clamp to 0), the calibrated row (v1-S) of that K is marked **invalid**: no primary calibrated prediction is written for it.
+   Invalid rows are counted separately in the scores, never as a pass. The uncalibrated and relative rows of that K are not affected. This replaces cbS = max(0, ...) and the expectation of F555 that the row is reported as the clamped form.
+
+## Revision, 2026-12-05 (revision 2.12, triton, before any blind dataset exists): CP-RTNN compares two builds that traverse the same way; written before the tool code
+
+**Cause found.** The real radius program ends a ray at its K th neighbor. The F216 stub returns before it counts neighbors, so its rays never end early: it is not "traversal and calls unchanged". On Porto 1M (1,000,000 points, K 50, r 0.00527149, the CP-RTNN sample of
+50,000 queries, RTX 6000 Ada, GPU 1) a sampled query's box holds 30,427 points on average, the real program calls about 62 of them and the stub calls them all; "time search compute" (median of 3) was real 7.05 ms, stub 65.31 ms. On 100,000 uniform points
+(box 192, called 92) real 0.346, stub 0.359 ms. A build of the real program with only the termination removed took 105.36 ms and 0.437 ms.
+
+**Change to CP-RTNN.** T_real is replaced by T_cal, the time of the **calibration build**: the clean real build with only the termination removed (the distance check and the writes of the first K neighbors stay). The stub is unchanged. Both now visit every point of the box, so
+cbS = (T_cal - T_stub) x 1e-3 x SM x 2.5e9 / (nq x 1.10 x **mean box count** of the sampled queries), and d_S = cbS - 1.0110154. A value of zero or less marks the row invalid (revision 2.11). The prediction form, seed, sample size and radius rule are unchanged,
+and full runs still time the clean real build. This replaces the denominator of revision 2.3 (called candidates).
+Calibration builds: `k5_cal`, `k50_cal`, `k128_cal` beside the clean builds (same recipe, tree `rt_cleancal`).
+
+**Known limits.** The cost is now averaged over all box points, of which at most K per query write a result, so on dense data it is lower than the cost of a call in the real program. The constant 1.0110154 was measured with the F216 pair and is not remeasured.
+
+Tool hashes after the code of revisions 2.11 and 2.12 (replace earlier ones for these files):
+
+```
+ebd4f1f456a4  model/blind_tools/blind_common.py
+db8e6bd2f0f0  model/blind_tools/blind_measure.py
+b6cb1f8f5456  model/blind_tools/blind_primary.py
+b246dd603a84  model/blind_tools/blind_score.py
+```

@@ -12,7 +12,7 @@ def score(P, M, key='rows'):
     for K in P['ks']:
         pred = P['pred'][str(K)]['ms']; m = M[key].get(str(K), {}); meas = m.get('search_ms_median')
         if meas is None or pred <= 0: rows.append(dict(K=K, predicted_ms=pred, measured_ms=None, missing=m.get('missing', 'no successful run'))); continue
-        ratio = meas / pred; rows.append(dict(K=K, predicted_ms=pred, measured_ms=meas, ratio=ratio, ln_ratio=math.log(ratio), inside_factor_2=0.5 <= ratio <= 2.0, full_clock=m.get('all_runs_full_clock')))
+        ratio = meas / pred; rows.append(dict(K=K, predicted_ms=pred, measured_ms=meas, ratio=ratio, ln_ratio=math.log(ratio), inside_factor_2=0.5 <= ratio <= 2.0, full_clock=m.get('all_runs_full_clock'), below_full_clock=m.get('below_full_clock', 0)))
     have = [r for r in rows if r.get('measured_ms') is not None]; ln = [r['ln_ratio'] for r in have]
     summ = dict(rows=len(rows), rows_measured=len(have), rows_missing=len(rows) - len(have), inside_factor_2=sum(r['inside_factor_2'] for r in have),
                 rms_ln_ratio=math.sqrt(sum(x * x for x in ln) / len(ln)) if ln else None, rms_factor=math.exp(math.sqrt(sum(x * x for x in ln) / len(ln))) if ln else None,
@@ -49,8 +49,8 @@ def main():
         f.write('\n## Secondary: model v2, kNN mode\n\n| K | predicted ms | measured ms | ratio | inside factor 2 |\n|---|---|---|---|---|\n')
         for r in rows2:
             f.write('| %d | %.4f | %s | %s | %s |\n' % (r['K'], r['predicted_ms'], '-' if r['measured_ms'] is None else '%.4f' % r['measured_ms'], '-' if r['measured_ms'] is None else '%.3g' % r['ratio'], 'missing' if r['measured_ms'] is None else ('yes' if r['inside_factor_2'] else 'no')))
-        ex = {k: sum(v.get('excluded_below_full_clock', 0) for v in M[k].values()) for k in ('rows', 'rows_knn')}
-        f.write('\nRuns excluded for staying below full clock: radius mode %d, kNN mode %d.\n' % (ex['rows'], ex['rows_knn']))
+        ex = {k: {K: v.get('below_full_clock', 0) for K, v in M[k].items()} for k in ('rows', 'rows_knn')}
+        f.write('\nFLAGS: runs below full clock, kept and used (RULE.md 2.11), per K: radius mode %s, kNN mode %s.\n' % (ex['rows'], ex['rows_knn']))
     print(open(sm_).read())
     if not a.no_commit: print('COMMIT (scores):', bc.commit([sj, sm_], '%s: scores for %s' % (label, a.name), not a.no_push))
 main()

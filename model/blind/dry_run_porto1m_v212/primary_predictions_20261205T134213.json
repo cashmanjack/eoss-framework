@@ -1,0 +1,267 @@
+{
+ "label": "DRY RUN",
+ "name": "porto1m_v212",
+ "step": "predict",
+ "ts": "20261205T134213",
+ "data": "porto1m.csv",
+ "data_sha256_12": "c164ee6d3425",
+ "gpu": {
+  "index": 1,
+  "name": "NVIDIA RTX 6000 Ada Generation",
+  "driver": "580.196.11",
+  "max_sm_mhz": "3105 MHz",
+  "mem": "49140 MiB",
+  "bus": "00000000:C1:00.0",
+  "host": "triton.ecn.purdue.edu"
+ },
+ "sm": 142,
+ "clk": 2500000000.0,
+ "repo_head": "6f0948c",
+ "rule_sha12": "d39cd63d0ea5",
+ "frozen_files_checked": 8,
+ "tool_sha12": "b6cb1f8f5456",
+ "seeds": {
+  "rtnn_sample": 11,
+  "tk_sample": 21,
+  "ark_queries": 7,
+  "radius": 5
+ },
+ "rtnn_builds": {
+  "real K 50": {
+   "binary_sha12": "cec68e1adb05",
+   "device_sources": {
+    "geometry.cu": "03718964943d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "stub K 50": {
+   "binary_sha12": "9eb178e8aaf8",
+   "device_sources": {
+    "geometry.cu": "c6b90c125a1d",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  },
+  "cal K 50": {
+   "binary_sha12": "2d84ab9652c1",
+   "device_sources": {
+    "geometry.cu": "977633f098c4",
+    "camera.cu": "2c7ab0e43d15"
+   }
+  }
+ },
+ "N": 1000000,
+ "calibration_file": "model/blind/dry_run_porto1m_v212/calibration_20261205T134014.json",
+ "calibration_commit": "f2cd093",
+ "ks": [
+  50
+ ],
+ "mappings": [
+  "rtnn",
+  "trueknn",
+  "arkade"
+ ],
+ "version": "PRIMARY v1-S (+ secondary uncalibrated v1 for RTNN, + relative rows)",
+ "rtnn": {
+  "50": {
+   "radius": 0.00527148912,
+   "secondary_uncalibrated_ms": 1.26306,
+   "mean_q": 69.0586,
+   "d_S": 7.57041,
+   "primary_ms": 2.73574,
+   "thr_ms": 2.73574,
+   "chain_ms": 0.245134,
+   "R3_unsorted_over_sorted": 1.00484,
+   "R3_features": {
+    "sorted": {
+     "q": 30225.7,
+     "miss_cycles": 1744.67,
+     "cycles_per_query": 169455.0,
+     "S1": 4593.77,
+     "measured_rays": 354432,
+     "one_window": false,
+     "nodes": 484.301,
+     "leaf_slots": 4941.86,
+     "exact_candidates": 27955.7,
+     "reuse_total": 218397926,
+     "reuse_cold": 971651
+    },
+    "unsorted": {
+     "q": 30225.7,
+     "miss_cycles": 2318.5,
+     "cycles_per_query": 170276.0,
+     "S1": 3326.68,
+     "measured_rays": 354432,
+     "one_window": false,
+     "nodes": 484.301,
+     "leaf_slots": 4941.86,
+     "exact_candidates": 27955.7,
+     "reuse_total": 158157492,
+     "reuse_cold": 918238
+    }
+   }
+  }
+ },
+ "trueknn": {
+  "primary_ms": 74.4639,
+  "rounds": [
+   {
+    "radius": 7.62939e-06,
+    "active": 1000000,
+    "hits": 1443100.0,
+    "callback_ms": 0.414104,
+    "chain_ms": 0.05568
+   },
+   {
+    "radius": 1.52588e-05,
+    "active": 999628,
+    "hits": 4707620.0,
+    "callback_ms": 1.35087,
+    "chain_ms": 0.3132
+   },
+   {
+    "radius": 3.05176e-05,
+    "active": 953080,
+    "hits": 12977400.0,
+    "callback_ms": 3.72392,
+    "chain_ms": 0.49648
+   },
+   {
+    "radius": 6.10351e-05,
+    "active": 694619,
+    "hits": 12555300.0,
+    "callback_ms": 3.60279,
+    "chain_ms": 0.56376
+   },
+   {
+    "radius": 0.00012207,
+    "active": 379737,
+    "hits": 9666870.0,
+    "callback_ms": 2.77395,
+    "chain_ms": 1.25744
+   },
+   {
+    "radius": 0.00024414,
+    "active": 171150,
+    "hits": 4401860.0,
+    "callback_ms": 1.26313,
+    "chain_ms": 2.39424
+   },
+   {
+    "radius": 0.000488281,
+    "active": 86239,
+    "hits": 2378300.0,
+    "callback_ms": 0.682464,
+    "chain_ms": 7.74648
+   },
+   {
+    "radius": 0.000976562,
+    "active": 47094,
+    "hits": 1702070.0,
+    "callback_ms": 0.488418,
+    "chain_ms": 16.124
+   },
+   {
+    "radius": 0.00195312,
+    "active": 25347,
+    "hits": 797541.0,
+    "callback_ms": 0.228858,
+    "chain_ms": 7.04584
+   },
+   {
+    "radius": 0.00390625,
+    "active": 13163,
+    "hits": 415083.0,
+    "callback_ms": 0.11911,
+    "chain_ms": 6.3336
+   },
+   {
+    "radius": 0.0078125,
+    "active": 7054,
+    "hits": 238683.0,
+    "callback_ms": 0.0684911,
+    "chain_ms": 16.6089
+   },
+   {
+    "radius": 0.015625,
+    "active": 3665,
+    "hits": 101651.0,
+    "callback_ms": 0.0291692,
+    "chain_ms": 1.01152
+   },
+   {
+    "radius": 0.03125,
+    "active": 1459,
+    "hits": 53784.0,
+    "callback_ms": 0.0154336,
+    "chain_ms": 1.86064
+   },
+   {
+    "radius": 0.0625,
+    "active": 387,
+    "hits": 15929.0,
+    "callback_ms": 0.0045709,
+    "chain_ms": 1.4848
+   },
+   {
+    "radius": 0.125,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.86954e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 0.25,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.86954e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 0.5,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.86954e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 0.999999,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.86954e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 2.0,
+    "active": 1,
+    "hits": 1.0,
+    "callback_ms": 2.86954e-07,
+    "chain_ms": 0.00232
+   },
+   {
+    "radius": 4.0,
+    "active": 1,
+    "hits": 852.0,
+    "callback_ms": 0.000244485,
+    "chain_ms": 1.97664
+   }
+  ],
+  "cpc": 878.061,
+  "k": 16
+ },
+ "arkade": {
+  "primary_ms": 244.232,
+  "A_ms": 244.232,
+  "B_ms": 138.98,
+  "radius": 0.0078125,
+  "mean_candidates": 65187.5,
+  "R1_pinned_over_device": 1.0054,
+  "result_MB": 4.0
+ },
+ "relative": {
+  "R2_kNN_register_heap_speedup": 3.57,
+  "R1_pinned_over_device": 1.0054,
+  "R3_rtnn_unsorted_over_sorted": {
+   "50": 1.00484
+  }
+ }
+}

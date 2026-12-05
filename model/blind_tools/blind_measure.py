@@ -55,13 +55,13 @@ def main():
             runs.append(x)
             if x['rc'] != 0 or x['search_ms'] is None: break
         good = [x for x in runs if bc.used(x) and x['search_ms'] is not None]; sm = [x['search_ms'] for x in good]
-        res_[str(K)] = dict(mode=mode, load_check=checked, cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), excluded_below_full_clock=bc.n_excluded(runs), attempts=sum(x['attempts'] for x in runs),
+        res_[str(K)] = dict(mode=mode, load_check=checked, cmd=' '.join(cmd).replace(B.HOME, '~'), runs=runs, ok_runs=len(good), below_full_clock=bc.n_below(runs), attempts=sum(x['attempts'] for x in runs),
                             search_ms_median=statistics.median(sm) if sm else None, search_ms_min=min(sm) if sm else None, search_ms_max=max(sm) if sm else None,
-                            all_runs_full_clock=bool(good), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
-        if not sm: res_[str(K)]['missing'] = 'no run at full clock'
-        print('K %d %s mode: search compute median %s ms (%d runs used, %d excluded below full clock, %d attempts)' % (K, mode, res_[str(K)]['search_ms_median'], len(good), bc.n_excluded(runs), res_[str(K)]['attempts']), flush=True)
+                            all_runs_full_clock=bc.all_full(runs), lowest_clock_after_start=min((x['clock']['min_after_start'] or 0) for x in good) if good else None)
+        if not sm: res_[str(K)]['missing'] = 'no successful run'
+        print('K %d %s mode: search compute median %s ms (%d runs used, %d of them below full clock, %d attempts)' % (K, mode, res_[str(K)]['search_ms_median'], len(good), bc.n_below(runs), res_[str(K)]['attempts']), flush=True)
     os.remove(comma)
-    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, v3_predictions=v3, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the reps at full clock; rows = radius mode (v1), rows_knn = kNN mode (v2)',
+    doc = dict(label=label, name=a.name, ts=ts, predictions_file=rel, predictions_commit=ok and why, v2_predictions=v2, v3_predictions=v3, data_sha256_12=P['data_sha256_12'], gpu=gi, quantity='RTNN time search compute (ms), median of the successful reps (low clock runs flagged, RULE.md 2.11); rows = radius mode (v1), rows_knn = kNN mode (v2)',
                rtnn_builds=checked_builds, tool_sha12=bc.sha12(os.path.abspath(__file__)), repo_head=bc.short_head(), rows=res, rows_knn=res_knn)
     mj = os.path.join(out, 'measured_%s.json' % ts)
     with open(mj, 'x') as f: json.dump(doc, f, indent=1)
