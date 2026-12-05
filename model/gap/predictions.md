@@ -29,3 +29,9 @@ Refined hypothesis: the rehost lowers the latency of one warp's chain by about 2
 - U2: the Porto query list repeated 8 times (524,288 queries): ratio under 1.5. (55 percent)
 - U3: the Gowalla list repeated 4 times (262,144 queries): ratio under the 1x value 2.01 by at least 0.2. (60 percent)
 - U4: for the heaviest warp alone, OptiX executes at least 2.5 times our warp instructions, on all three inputs. (70 percent)
+
+## Addendum 3 (2026-12-05, after the size sweep and the heavy warp counters; before any run below)
+Seen: U1, U3, U4 held; U2 missed (Porto levels off at 1.67 at 4 and 8 times the queries, it does not fall toward 1).
+- W1: in the large launches (uniform 262,144; Porto list 8 times) no unit's throughput counter (SM, L1TEX, L2, DRAM) is above 80 percent of peak for our Porto launch. (60 percent)
+- W2: on uniform 262,144 some memory side counter (L1TEX or L2) is above 60 percent of peak for both programs, higher than on Porto. (40 percent)
+(G8, the record order control, from the first predictions, is run now.)
