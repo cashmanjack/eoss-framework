@@ -44,6 +44,9 @@ extern "C" __global__ void ttu_one(const unsigned *in, unsigned *out)
 }
 
 static std::string read_file(const char *path) { std::ifstream f(path); std::stringstream s; s << f.rdbuf(); return s.str(); }
+// Matched launch protocol (2026-12-04): plain CUDA helpers, no traversal unit code. warm_spin keeps every SM busy; clk_probe returns clock cycles and nanoseconds over a short spin (the SM clock right then).
+__global__ void warm_spin(long long cycles, float *o) { float a = threadIdx.x * 1e-3f + 1.f; const long long t0 = clock64(); while (clock64() - t0 < cycles) for (int i = 0; i < 64; i++) a = fmaf(a, 1.0000001f, 1e-7f); if (a == 12345.f) o[0] = a; }
+__global__ void clk_probe(unsigned long long *o) { unsigned long long t0, t1; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0)); const long long c0 = clock64(); do { asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t1)); } while (t1 - t0 < 20000ull); o[0] = (unsigned long long)(clock64() - c0); o[1] = t1 - t0; }
 static unsigned fbits(float x) { unsigned u; memcpy(&u, &x, 4); return u; }
 static float bitsf(unsigned u) { float f; memcpy(&f, &u, 4); return f; }
 static double now_ms() { return 0; }
@@ -60,7 +63,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
+    std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -70,6 +73,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--blocks") && a + 1 < argc) blocks = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--repeat") && a + 1 < argc) repeat = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--optix-repeat") && a + 1 < argc) orep = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--prewarm") && a + 1 < argc) prewarm_ms = atoi(argv[++a]);   // spin this long right before each first launch
+        else if (!strcmp(argv[a], "--prelaunch")) prelaunch = true;   // one warp (32 query) launch of our kernel before our first timed launch
         else if (!strcmp(argv[a], "--optix-only")) optix_only = true;
         else if (!strcmp(argv[a], "--stats-only")) stats_only = true;
         else if (!strcmp(argv[a], "--dump-gas") && a + 1 < argc) gas_file = argv[++a];   // the whole GAS of this scene (private raw file)
@@ -167,7 +172,13 @@ int main(int argc, char **argv)
             if (k == 7) sample_wall_ms = wall;
         }
     }
-    OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, TOTAL, 1, 1)); CK(cudaDeviceSynchronize());
+    // the pipeline's true first launch, timed (clock just before it; --prewarm spins first)
+    float *dwarm; CK(cudaMalloc(&dwarm, 4)); unsigned long long *dclk; CK(cudaMalloc(&dclk, 16)); int sms = 0; CK(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0));
+    auto before_first = [&]() { if (prewarm_ms > 0) { warm_spin<<<sms * 4, 256>>>((long long)prewarm_ms * 2500000ll, dwarm); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); } };
+    auto mhz = [&]() { unsigned long long c[2]; clk_probe<<<1, 1>>>(dclk); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); CK(cudaMemcpy(c, dclk, 16, cudaMemcpyDeviceToHost)); return 1e3 * (double)c[0] / (double)c[1]; };
+    float optix_first_ms = 0; double mhz_optix = 0, mhz_ttu = 0;
+    { cudaEvent_t f0, f1; CK(cudaEventCreate(&f0)); CK(cudaEventCreate(&f1)); before_first(); mhz_optix = mhz();
+      CK(cudaEventRecord(f0)); OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, TOTAL, 1, 1)); CK(cudaEventRecord(f1)); CK(cudaDeviceSynchronize()); CK(cudaEventElapsedTime(&optix_first_ms, f0, f1)); }
     std::vector<unsigned> onbr((size_t)TOTAL * S), oncand(TOTAL); unsigned long long inst[18];
     std::vector<unsigned> ocl(have_cl ? (size_t)TOTAL * 256 : 1); if (have_cl) CK(cudaMemcpy(ocl.data(), prm.candlog, ocl.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(onbr.data(), prm.nbr, onbr.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(oncand.data(), prm.ncand, TOTAL * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
     std::vector<float> optix_ms;
@@ -216,6 +227,7 @@ int main(int argc, char **argv)
         fprintf(jf, "]},\n");
         printf("sample %d: S %.3f (p50 %.1f p99 %.1f) -> %s; first launch %.4f ms, later %.4f ms, whole choice %.4f ms\n", nsample, sS, sample_p50, sample_p99, sS >= 3.0 ? "quad" : "sched", sample_ms[0], sample_ms.back(), sample_wall_ms);
     }
+    fprintf(jf, " \"optix_first_ms\": %.6f, \"mhz_before_optix_first\": %.1f, \"prewarm_ms\": %d, \"prelaunch\": %d,\n", optix_first_ms, mhz_optix, prewarm_ms, (int)prelaunch);
     fprintf(jf, " \"optix_ms\": [");
     for (size_t k = 0; k < optix_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", optix_ms[k]);
     fprintf(jf, "], \"optix_neighbours\": %zu, \"optix_candidates\": %zu", onb_total, ocand_total);
@@ -280,6 +292,11 @@ int main(int argc, char **argv)
     cudaEvent_t e0, e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1)); std::vector<float> ttu_ms; cudaError_t e = cudaSuccess;
     for (int it = 0; it < repeat && e == cudaSuccess; ++it) {
         std::vector<unsigned> fill(ONW + TRW, 0x77777777u); CK(cudaMemcpy(dout, fill.data(), (ONW + TRW) * 4, cudaMemcpyHostToDevice));
+        if (it == 0) {
+            before_first();
+            if (prelaunch) { ttu_one<<<1, LANES>>>(din, dout); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); if (e != cudaSuccess) break; }
+            mhz_ttu = mhz();
+        }
         CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0));
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
@@ -287,7 +304,7 @@ int main(int argc, char **argv)
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
     }
     if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (ONW + TRW) * 4, cudaMemcpyDeviceToHost));
-    fprintf(jf, ",\n \"ttu_status\": \"%s\", \"ttu_ms\": [", cudaGetErrorString(e));
+    fprintf(jf, ",\n \"mhz_before_ttu_first\": %.1f, \"ttu_status\": \"%s\", \"ttu_ms\": [", mhz_ttu, cudaGetErrorString(e));
     for (size_t k = 0; k < ttu_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", ttu_ms[k]);
     fprintf(jf, "]");
     // ---- compare ----

@@ -54,3 +54,6 @@ Same pick as the CPU rule in all eight. The first sample launch costs 1.1 to 1.6
 
 ## Limits
 One radius per input; one GPU; RTNN's sorted order differs slightly between two of its own runs, so our "RTNN order" is one of them; the probe free RTNN got the same grid ratio as the instrumented one but its launch order was not dumped; clock is checked only for RTNN runs.
+
+## Correction (2026-12-04, results_clean.md)
+The lead over RTNN above compares our warm median with RTNN's first launch. Matched warm medians give 2.5 to 3.0 on Porto, 2.1 to 2.2 on Gowalla, 1.4 on Glove 3D, 0.99 and 0.73 on uniform. The first launch estimate of 1.7 to 1.8 (Porto, Gowalla) and 1.0 (Glove 3D) is withdrawn: those first launches ran without a warm up.
