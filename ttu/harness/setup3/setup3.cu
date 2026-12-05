@@ -340,6 +340,13 @@ static std::vector<std::vector<Tri>> make_scene(const std::string &s)
     if (s == "tri1") return {{t0}};
     if (s == "tri2") return {{t0, t1}};
     if (s == "tri2g") return {{t0}, {t1}};
+    if (s.rfind("pts:", 0) == 0) {   // Boxcost (--aabb only): FILE:R, FILE = float32 x y z per point; box k = point k +- R, as RTNN builds its radius search boxes
+        const size_t c = s.rfind(':'); const float r = (float)atof(s.c_str() + c + 1);
+        FILE *f = fopen(s.substr(4, c - 4).c_str(), "rb"); if (!f || !(r > 0)) { fprintf(stderr, "pts:FILE:R\n"); exit(2); }
+        std::vector<Tri> v; float p[3]; while (fread(p, 4, 3, f) == 3) v.push_back(Tri{{p[0] - r, p[1] - r, p[2] - r}, {p[0] + r, p[1] + r, p[2] + r}, {p[0] - r, p[1] - r, p[2] - r}}); fclose(f);
+        if (v.empty()) { fprintf(stderr, "pts: no points\n"); exit(2); }
+        return {v};
+    }
     // box scenes (--aabb only): a Tri holds lo in a and hi in b; its AABB is the box of the three vertices
     auto bx = [](float x0, float y0, float z0, float x1, float y1, float z1) { return Tri{{x0, y0, z0}, {x1, y1, z1}, {x0, y0, z0}}; };
     if (s == "box1") return {{bx(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f)}};
@@ -448,6 +455,7 @@ int main(int argc, char **argv)
     double energy_s = 0;
     int sib_sm = -1, sib_kb = 4096, sib_passes = 4; unsigned sib_poll = 0, sib_mode = 0;
     const char *gas_patch = nullptr; bool gas_patch_late = false; int cands = 0; std::string commit = "none";   // Trav_sem: --gas-patch F (own tree written into the custom primitive GAS), --cands R (R full traversals, every answer logged)
+    bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
@@ -457,6 +465,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--sm120")) sm120 = true;   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
+        else if (!strcmp(argv[a], "--leaf-far")) leaf_far = true;
         else if (!strcmp(argv[a], "--gas-patch") && a + 1 < argc) gas_patch = argv[++a];
         else if (!strcmp(argv[a], "--gas-patch-late") && a + 1 < argc) { gas_patch = argv[++a]; gas_patch_late = true; }   // malformed trees: OptiX only ever traverses the unedited GAS
         else if (!strcmp(argv[a], "--cands") && a + 1 < argc) cands = atoi(argv[++a]);
@@ -559,7 +568,7 @@ int main(int argc, char **argv)
         }
     }
     if (dump_tris) { FILE *f = fopen(dump_tris, "wb"); fwrite(all.data(), sizeof(Tri), all.size(), f); fclose(f); }
-    OptixAccelBuildOptions ao{}; ao.buildFlags = refit.empty() ? OPTIX_BUILD_FLAG_NONE : OPTIX_BUILD_FLAG_ALLOW_UPDATE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
+    OptixAccelBuildOptions ao{}; ao.buildFlags = scene.rfind("pts:", 0) == 0 ? OPTIX_BUILD_FLAG_ALLOW_COMPACTION : refit.empty() ? OPTIX_BUILD_FLAG_NONE : OPTIX_BUILD_FLAG_ALLOW_UPDATE; ao.operation = OPTIX_BUILD_OPERATION_BUILD;
     OptixAccelBufferSizes bs{}; OX(optixAccelComputeMemoryUsage(ctx, &ao, bis.data(), ng, &bs));
     CUdeviceptr tmp, gas, nearbuf = 0; CK(cudaMalloc((void **)&tmp, bs.tempSizeInBytes)); CK(cudaMalloc((void **)&gas, bs.outputSizeInBytes));
     if (thrash_near) { CK(cudaMalloc((void **)&nearbuf, 65536)); CK(cudaMemset((void *)nearbuf, 0, 65536)); printf("near buffer 0x%llx gas 0x%llx same 2MB chunk: %d\n", (unsigned long long)nearbuf, (unsigned long long)gas, (int)((nearbuf >> 21) == (gas >> 21))); }
@@ -623,6 +632,25 @@ int main(int argc, char **argv)
         CK(cudaMemcpy((void *)(gas + rec_off), f.data() + sizeof hd + 128ull * nn, 8ull * nr, cudaMemcpyHostToDevice));
         CK(cudaMemcpy((void *)(gas + 0x58), &nn, 4, cudaMemcpyHostToDevice));
         printf("gas patched: %u nodes, %u records\n", nn, nr);
+    }
+    if (leaf_far) {   // Boxcost: every leaf slot's box moved to the far grid cell of its node (bytes 0..5 = 255), so no point query enters a leaf; internal slots, counts and links unchanged
+        if (!aabb || ias || s2 || gas_patch || scene.rfind("pts:", 0) != 0) { fprintf(stderr, "--leaf-far: pts: scenes only\n"); bad_patch = true; return; }
+        std::vector<unsigned char> b(bs.outputSizeInBytes); CK(cudaMemcpy(b.data(), (void *)gas, b.size(), cudaMemcpyDeviceToHost));
+        unsigned long long root = 0; unsigned nn = 0; memcpy(&root, &b[0x20], 8); memcpy(&nn, &b[0x58], 4);
+        std::vector<unsigned long long> q{root}; size_t nleaf = 0;
+        for (size_t i = 0; i < q.size(); ++i) {
+            const unsigned long long o = q[i]; if (o + 128 > b.size() || q.size() > nn) { fprintf(stderr, "--leaf-far: walk left the tree\n"); bad_patch = true; return; }
+            int rel; memcpy(&rel, &b[o + 0x1c], 4); int k = 0;
+            for (int sl = 0; sl < 12; ++sl) {
+                unsigned char *e = &b[o + 0x20 + 8 * sl];
+                if (e[4] == 0xff && e[5] == 0 && e[6] == 0 && e[7] == 0) continue;
+                if (e[7] == 0) q.push_back(o + 128ll * (rel + k++));
+                else { memset(e, 0xff, 6); ++nleaf; }
+            }
+        }
+        if (q.size() != nn) { fprintf(stderr, "--leaf-far: %zu nodes walked, header %u\n", q.size(), nn); bad_patch = true; return; }
+        CK(cudaMemcpy((void *)gas, b.data(), b.size(), cudaMemcpyHostToDevice));
+        printf("leaf-far: %u nodes, %zu leaf slots moved\n", nn, nleaf);
     }
     if (dump) {
         std::vector<char> b(bs.outputSizeInBytes);
@@ -793,6 +821,8 @@ int main(int argc, char **argv)
     CK(cudaMemcpy(ref.data(), prm.out, NR * sizeof(RefOut), cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(inst, prm.inst, sizeof inst, cudaMemcpyDeviceToHost));
     TICK("optix reference done");
+    if (leaf_far) { std::vector<unsigned> lg((size_t)NR * 65); CK(cudaMemcpy(lg.data(), prm.islog, lg.size() * 4, cudaMemcpyDeviceToHost)); size_t bad = 0; for (unsigned i = 0; i < NR; ++i) bad += lg[(size_t)i * 65] != 0;
+        printf("leaf-far: OptiX made intersection calls for %zu of %u rays\n", bad, NR); if (bad > NR / 1000) { fprintf(stderr, "--leaf-far: too many rays still enter a leaf\n"); return 5; } }
     if (gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; CK(cudaDeviceSynchronize()); printf("gas patched after the OptiX reference launch\n"); }
     if (dump_ref) { FILE *rf = fopen(dump_ref, "wb"); fwrite(ref.data(), sizeof(RefOut), NR, rf); fclose(rf); }
 
@@ -1267,6 +1297,7 @@ int main(int argc, char **argv)
         fprintf(jf, "], \"warp_clk\": [%s], \"lanes_equal\": %s", wc0.c_str(), lanes_eq ? "true" : "false");
         if (sib_sm >= 0) fprintf(jf, ", \"sib\": {\"sm\": %u, \"sm2\": %u, \"timedout\": %u, \"thrash_ns\": %llu, \"t0\": %llu, \"t1\": %llu}", sib_st->sm, sib_st->sm2, sib_st->timedout, (unsigned long long)(sib_st->t1 - sib_st->t0), (unsigned long long)sib_st->t0, (unsigned long long)sib_st->t1);
         fprintf(jf, "}");
+        if (leaf_far && it == repeat - 1) for (size_t i = 0; i < TOTAL; ++i) { const unsigned *R = &o[i * N]; ++lf_lanes; lf_ans += R[3] != 0; lf_pend += (R[56] | R[57] | R[58] | R[59] | R[60] | R[61] | R[70] | R[71]) != 0; }
         if (it == repeat - 1) out = std::move(o);
         if (vic_sm >= 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -1470,7 +1501,9 @@ int main(int argc, char **argv)
             for (unsigned k = 0; k < N; ++k) fprintf(jf, "%s%u", k ? "," : "", out[((size_t)b * LANES + 32 * w) * N + k]);
             fprintf(jf, "]");
         } }
-    fprintf(jf, "]\n}\n"); fclose(jf);
+    fprintf(jf, "]");
+    if (leaf_far) { fprintf(jf, ",\n \"lf\": {\"lanes\": %llu, \"answers\": %llu, \"pending\": %llu}", lf_lanes, lf_ans, lf_pend); lf_lanes = lf_ans = lf_pend = 0; }
+    fprintf(jf, "\n}\n"); fclose(jf);
     CK(cudaFree(din)); CK(cudaFree(dout)); CK(cudaFree(sink)); if (fbuf) CK(cudaFree(fbuf)); if (tbuf) CK(cudaFree(tbuf));
     e_all = e;
     }
