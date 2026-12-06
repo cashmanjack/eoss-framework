@@ -5,6 +5,7 @@
 // inline distance test. Gate: per query the neighbour count and set equal in ours, OptiX and a CPU grid search with the same float expression.
 //   inject (stage 0 builds, --rounds 1): each lane gets a fake candidate answer (tag, hit flag, pointer to a record) in its input image; the TTU group is NOPs.
 // The patched kernel runs only through ttu/rehost/rtnn_run.py (check_seq marker, idle GPU, timeout).
+#include <time.h>
 #include <cfloat>
 #include <cuda_runtime.h>
 #include <optix.h>
@@ -78,7 +79,7 @@ int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false, oct = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
-    int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
+    double sustain_s = 0; int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -112,6 +113,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
+        else if (!strcmp(argv[a], "--sustain") && a + 1 < argc) sustain_s = atof(argv[++a]);   // after the --repeat launches: the same launch again, back to back, for S seconds (Energy_2: power and clock under load); CLOCK_MONOTONIC window and launch count in the json
         else if (!strcmp(argv[a], "--e2e") && a + 1 < argc) e2e_reps = atoi(argv[++a]);   // whole growing radius kNN search, REPS times in this process (rtnn_e2e.h)
         else if (!strcmp(argv[a], "--e2e-q") && a + 1 < argc) e2e_q = argv[++a];
         else if (!strcmp(argv[a], "--e2e-lists") && a + 1 < argc) e2e_lists = argv[++a];
@@ -361,7 +363,15 @@ int main(int argc, char **argv)
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
     }
+    double sus_t0 = 0, sus_t1 = 0; long sus_n = 0;
+    if (sustain_s > 0 && e == cudaSuccess) {   // same launch with the out buffer refilled by a device memset (0x77 bytes = 0x77777777 words) before each launch (without the refill the kernel returns at once: 2026-12-06)
+        auto mono = []() { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; };
+        sus_t0 = mono();
+        while (mono() - sus_t0 < sustain_s && e == cudaSuccess) { CK(cudaMemset(dout, 0x77, (ONW + TRW) * 4)); ttu_one<<<blocks, LANES>>>(din, dout); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); ++sus_n; }
+        sus_t1 = mono();
+    }
     if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (ONW + TRW) * 4, cudaMemcpyDeviceToHost));
+    fprintf(jf, ",\n \"sustain_t0\": %.6f, \"sustain_t1\": %.6f, \"sustain_launches\": %ld", sus_t0, sus_t1, sus_n);
     fprintf(jf, ",\n \"mhz_before_ttu_first\": %.1f, \"ttu_status\": \"%s\", \"ttu_ms\": [", mhz_ttu, cudaGetErrorString(e));
     for (size_t k = 0; k < ttu_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", ttu_ms[k]);
     fprintf(jf, "]");
