@@ -1,0 +1,9 @@
+# Predictions: CLOVER energy at matched query counts (2026-12-06, triton, RTX 6000 Ada GPU 1; written before any run)
+Task: our exact kNN (Knn_3 end to end build, K 16) on Porto 1M with queries = points (1,000,000 queries) against CLOVER hubs on the same points and queries (hubs answers all N points), K 16; and uniform 262,144 (queries = points) again in the same session. Same NVML sampler (10 ms power samples, energy = integral), sustained windows of at least 6 s, whole searches (builds and list downloads included), every answer checked against the CPU exact lists.
+Basis: F594 to F596 (ours, uniform 262,144: 5.37 uJ, 195 W, 7.2 ms; Porto 65,536 queries: 86.4 uJ, 257 W, 22 ms) and F702 (hubs: 15.3 uJ at 161 W, 21.7 uJ at 136 W).
+- N1: ours on Porto 1M with 1M queries: 30 to 100 uJ per query (central 55), power 220 to 280 W. Reason: the tree builds are shared by 15 times more queries than in F595, so energy per query falls from 86 uJ; the search itself (about 250 ns per query) stays. (55 percent inside the range; the main risk is that the later queries need more rounds than the first 65,536.)
+- N2: hubs on Porto 1M (1M queries): 19 to 25 uJ, 130 to 145 W (a repeat of F702, same input, same query set). (80)
+- N3: ratio ours / hubs on Porto 1M: 1.5 to 5, central 2.5, so hubs still uses less energy per query. (60)
+- N4: uniform 262,144 repeated: ours 4.8 to 6.0 uJ, hubs 14 to 17 uJ, ratio hubs / ours 2.5 to 3.2. (75)
+- N5: every answer exact for both (0 wrong). (85) A search of 1M queries fits well under the 30 s wrapper (about 0.3 to 0.6 s per search). (80)
+- Not run: nothing here uses a DAG, a poke or a cycle count; ours is the existing checked build, only the query count changes. Stage 0 gate first for the new input set; smallest launch (128 queries) first; stop at the first fault, hang or wrong list.
