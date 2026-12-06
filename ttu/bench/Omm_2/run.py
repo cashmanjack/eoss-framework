@@ -3,14 +3,16 @@ setup3's new host option --omm L (host code only) builds a 2 state micromap arra
 RTX 6000 Ada, GPU 1. Stage gate before stage 1; every ray of the last launch compared with OptiX (hit, primitive, t). Smallest launch first: one block, coherent hit / hole / miss rays, then random rays, then 35 SMs.
 
     run.py build | rays | gate | var | go REPS         (/usr/bin/python3; CONC6_R = 128)"""
-import importlib.util, json, os, statistics as st, subprocess, sys, time
+import importlib.util, json, os, shutil, statistics as st, subprocess, sys, time
 os.environ['CONC6_R'] = '128'
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location('c6', os.path.join(HERE, '..', 'Conc_6', 'run.py')); C6 = importlib.util.module_from_spec(sp); sp.loader.exec_module(C6)
-M, C, R, W = C6.M, C6.C, C6.R, C6.W
+M, C, R, W = C6.M, C6.C, C6.R, int(os.environ.get('OMM2_W', C6.W))   # OMM2_W=1: one warp per block (own build directory OMM2_TOP)
 NB, L = 142, 32 * W
 TOP = os.environ.get('OMM2_TOP', '/dev/shm/omm2'); RAW = TOP + '/raw'; M.TOP = TOP; M.G = NB; M.RAW = RAW; C6.TOP = TOP; C6.RAW = RAW; FILL = 0x77777777; K = M.K
+OD = TOP + '/ommw'; WORDS_OMM = os.path.join(C.ROOT, 'notes', 'flagenc', 'store_words_omm_0x11400.txt')
+def bp(stage, omm): return ('%s/new_s%d' % (OD, stage)) if omm else M.binp('new', stage)
 OMMC = os.path.join(C.ROOT, 'ttu', 'bench', 'Omm_1', 'omm_bary.cpp')
 LEVELS = (2, 4, 6)
 
@@ -31,6 +33,12 @@ def build():
         c = subprocess.run([C.VENV, C.S3 + '/check_seq.py', out], capture_output=True, text=True, env=C.ENV)
         if c.returncode or 'ALL PASS' not in c.stdout.strip().splitlines()[-1]: sys.exit('check_seq FAILED %s\n%s' % (out, c.stdout[-3000:]))
         print('new stage', stage, 'check_seq ALL PASS', open(out + '.checked').read().strip()[:16], flush=True)
+    # copy with the setup words made for the pipeline word 0x11400 (allowOpacityMicromaps): same binaries (same sha256), own words.txt
+    os.makedirs(OD)
+    for f in os.listdir(TOP):
+        if f.startswith('new_s') or f == 'setup3_dev.ptx': shutil.copy(TOP + '/' + f, OD + '/' + f)
+    w = [l.split() for l in open(WORDS_OMM) if l.split()[0] == 'none'][0]; assert w[1] == 'True'
+    open(OD + '/words.txt', 'w').write(' '.join(x for x in w[2:] if x != '|') + '\n')
 
 
 def tri1_points():
@@ -66,19 +74,22 @@ CASES = [('corner', 'soup:1'), ('hole', 'soup:1'), ('away', 'soup:1')]
 
 
 def gate():
-    s0, s1 = M.binp('new', 0), M.binp('new', 1); cases = []
-    for tag, scene in CASES + [('rnd', 'soup:100000')]:
-        for omm in (0,) + LEVELS:
-            for n in (1, 35): cases.append((s0, ['file:%s/rays_%s.bin' % (TOP, tag), 'zero', '%s/s0_%s_%d_%d_%s.json' % (RAW, tag, omm, n, C.stamp())] + args(scene, omm, smset(n), 2)))
-    t = time.time(); k = M.stagegate.suite(s1, cases, M.WRAP, env=C.ENV); print('stage 0 passed, %d cases, %.0f s' % (k, time.time() - t), flush=True)
+    t = time.time()
+    for grp in ((0,), LEVELS):   # the plain GAS with the old words, then the micromap GAS with the new words (own directory, same binary)
+        s0, s1 = bp(0, grp[0]), bp(1, grp[0]); cases = []
+        for tag, scene in CASES + [('rnd', 'soup:100000')]:
+            for omm in grp:
+                for n in (1, 35): cases.append((s0, ['file:%s/rays_%s.bin' % (TOP, tag), 'zero', '%s/s0_%s_%d_%d_%s.json' % (RAW, tag, omm, n, C.stamp())] + args(scene, omm, smset(n), 2)))
+        k = M.stagegate.suite(s1, cases, M.WRAP, env=C.ENV); print('stage 0 passed, %d cases, %.0f s' % (k, time.time() - t), flush=True)
 
 
 def run(label, tag, scene, omm, n, repeat):
     C.idle()
     out = '%s/%s_%s.json' % (RAW, label, C.stamp()); fin, ref = '%s/fin_%s.bin' % (TOP, C.stamp()), '%s/ref_%s.bin' % (TOP, C.stamp())
-    p = subprocess.run([C.VENV, M.WRAP, M.binp('new', 1), 'file:%s/rays_%s.bin' % (TOP, tag), 'zero', out] + args(scene, omm, smset(n), repeat) + ['--dump-final', fin, '--dump-ref', ref], capture_output=True, text=True, env=C.ENV, timeout=120)
+    p = subprocess.run([C.VENV, M.WRAP, bp(1, omm), 'file:%s/rays_%s.bin' % (TOP, tag), 'zero', out] + args(scene, omm, smset(n), repeat) + ['--dump-final', fin, '--dump-ref', ref], capture_output=True, text=True, env=C.ENV, timeout=120)
     if p.returncode or 'exit 0' not in p.stdout or 'no error' not in p.stdout: sys.exit('STOP %s:\n%s\n%s' % (out, p.stdout[-3000:], p.stderr[-2000:]))
     a = np.fromfile(fin, np.uint32).reshape(R, NB, L, 14); r = np.fromfile(ref, np.uint32).reshape(R, NB, L, 8); os.remove(fin); os.remove(ref)
+    if n == 1: np.save('%s/words_%s_%s_%d.npy' % (RAW, label, tag, omm), a[:, 0])   # raw 14 result words per ray, 1 block (kept for the word comparison)
     ran = list(range(n)); done = [b for b in range(NB) if (a[0, b, :, 13] != FILL).any()]
     if done != ran: sys.exit('STOP: blocks %s ran, expected %s (%s)' % (done[:6], ran[:6], out))
     x, y = a[:, ran].reshape(-1, 14), r[:, ran].reshape(-1, 8); h = y[:, 0] == 1

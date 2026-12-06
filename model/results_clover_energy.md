@@ -1,0 +1,24 @@
+# Results: CLOVER power and energy per query on the inputs of our radius search and exact kNN rows (2026-12-06, triton, GPU 1 RTX 6000 Ada, 300 W board, driver 580.196.11)
+Predictions: predictions_clover_energy.md (committed first). Runner ttu/bench/Energy_3 (run.py, clover_energy.cu). CLOVER (clover-knn 03cfaa2, plain CUDA, no TTU code), K 16, one discarded call then repeated calls for 6 s (at least 3); each call is dispatch_knn as a user calls it: host to device copy, (hubs: index build), search, device to host copy of the K 16 lists. Same NVML sampler as F594 to F596 (10 ms power samples, energy = integral; the energy counter not polled); net = minus idle power measured before each row (27.1 to 31.6 W). Every answer checked against a CPU double precision brute force (tie 1e-6): 1,000 sampled queries per row, ALL 65,536 queries for warpwise on uniform 65,536; 0 wrong, 0 far, 0 invalid in every row. Raw /local/scratch/a/cashman3/raw/e3 and notes/e3 (row jsons).
+CLOVER's hubs (and bitonic) kernels answer all N points as queries whatever the list says (F237), so hubs rows are N queries: Porto 1M is 1,000,000 queries for hubs, not the first 65,536 of our rows. Warpwise reads the list: Porto 1M row is the first 65,536 queries, as ours.
+
+| row (points, queries) | CLOVER variant | time per call | board power | SM clock (median) | utilization | gross per query | net of idle per query | calls in window |
+|---|---|---|---|---|---|---|---|---|
+| uniform 65,536 pts, 65,536 q (radius search input) | hubs | 8.0 ms | 146 W | 2,700 MHz | 82 % | 17.8 uJ | 14.5 uJ | 750 |
+| uniform 65,536 pts, 65,536 q | warpwise | 0.166 s | 264 W | 2,400 | 91 % | 672 uJ | 601 uJ | 36 |
+| uniform 262,144 pts, 262,144 q (kNN input) | hubs | 25.0 ms | 161 W | 2,685 | 89 % | 15.3 uJ | 12.6 uJ | 241 |
+| uniform 262,144 pts, 262,144 q | warpwise | 2.60 s | 298 W | 2,355 | 100 % | 2,964 uJ | 2,667 uJ | 3 |
+| Porto 1M pts, 1,000,000 q (hubs answers all points) | hubs | 160 ms | 136 W | 2,670 | 62 % | 21.7 uJ | 17.0 uJ | 38 |
+| Porto 1M pts, first 65,536 q (our rows' queries) | warpwise | 2.54 s | 298 W | 2,370 | 100 % | 11,541 uJ | 10,314 uJ | 3 |
+
+## Against our rows (F594 to F596, same GPU, same sampler)
+| input | ours | CLOVER hubs (all N queries) | CLOVER warpwise |
+|---|---|---|---|
+| uniform 65,536, radius search r 0.03 (8.1 neighbours, one launch) | 0.285 uJ per query, 225 W | 17.8 uJ (62 times ours) | 672 uJ (2,360 times) |
+| uniform 262,144, exact kNN K 16 (whole search incl. builds and downloads) | 5.37 uJ, 195 W | 15.3 uJ (2.9 times ours) | 2,964 uJ (552 times) |
+| Porto 1M, radius search r 3e-5 deg (15.3 neighbours, 65,536 queries, one launch) | 0.400 uJ, 160 W | 21.7 uJ over 1M queries (54 times) | 11,541 uJ on the same 65,536 queries (28,800 times) |
+| Porto 1M, exact kNN K 16, first 65,536 queries (whole search) | 86.4 uJ, 257 W | 21.7 uJ over 1M queries (0.25 times ours) | 11,541 uJ (134 times) |
+Reading: against the plain brute force scan (warpwise) our kNN rows use 130 to 550 times less energy per query; against the pruned scan (hubs), ours uses 2.9 times LESS on uniform 262,144 (5.37 against 15.3 uJ) and hubs uses 4 times less on Porto (21.7 against 86.4 uJ; hubs answers 15 times more queries in one call, so this is a throughput per query, not the same query set). Times per query match: ours 27 ns (uniform kNN, 7.2 ms for 262,144) and 336 ns (Porto, 22 ms for 65,536) against hubs 95 ns (25 ms for 262,144) and 160 ns (160 ms for 1M). The radius search rows are one kernel launch with the data already on the device, CLOVER's calls include host to device and device to host copies of the lists (the Porto hubs call moves 128 MB back; utilization 62 %), so the 54 to 62 times against the radius search rows is not a like for like cost of the search.
+Limits: K 16 only; hubs on Porto answers 1M queries; one run per row (windows 6 to 7.8 s; the warpwise rows have only 3 calls); the sampler's power samples at 100 Hz (SM clock dips to 210 MHz once per window in the hubs rows and u65_warp, as in F595); idle 27 to 32 W.
+## Scoring of the predictions
+C1 held (0 wrong, all 65,536 queries for u65 warpwise). C2 MISSED by about 1,000 times: I wrote 0.03 to 0.5 uJ; hubs is 15 to 22 uJ (my arithmetic: an energy of ns times W is nJ times 1,000 = uJ; I used nJ). C3: 146, 161, 136 W against 150 to 270: 161 inside; 146 and 136 just below; utilization under 90 percent held. C4 held (2.54 s, 298 W, 11,541 uJ, 134 times our 86.4 uJ). C5 held (0.166 s, 672 uJ; 2.60 s, 2,964 uJ). C6 MISSED: hubs is the lowest CLOVER row (held) but not below our uniform kNN row by 10 times (it is 2.9 times above) nor below the Porto kNN row by 100 times (4 times below). C7: hubs clock 2,670 to 2,700 at 136 to 161 W held; warpwise 2,355 to 2,400 MHz at 298 W (power above the 270 W stated; clock at the lower edge): missed.

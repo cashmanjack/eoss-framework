@@ -378,9 +378,10 @@ int main(int argc, char **argv)
         CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0));
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
-        if (topk_k && e == cudaSuccess) { cudaEvent_t t0, t1; CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); CK(cudaEventSynchronize(t1)); float tm; CK(cudaEventElapsedTime(&tm, t0, t1)); topk_ms.push_back(tm); }
+        cudaEvent_t t0 = nullptr, t1 = nullptr;   // 2026-12-06 (Arkade timing, same timer): no host synchronization between the two kernels inside the e0..e1 span; the top kernel's own time is read after e1
+        if (topk_k && e == cudaSuccess) { CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); }
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
-        if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
+        if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); if (t0) { float tm; CK(cudaEventElapsedTime(&tm, t0, t1)); topk_ms.push_back(tm); } }
     }
     double sus_t0 = 0, sus_t1 = 0; long sus_n = 0;
     if (sustain_s > 0 && e == cudaSuccess) {   // same launch with the out buffer refilled by a device memset (0x77 bytes = 0x77777777 words) before each launch (without the refill the kernel returns at once: 2026-12-06)

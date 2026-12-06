@@ -125,5 +125,24 @@ def timing():
     print('median ours %.4f ms (top kernel %.4f, ttu_one %.4f), Arkade %.4f ms, ratio %.2f' % (st.median(r['ours_ms'] for r in rows), st.median(r['topk_ms'] for r in rows), st.median(r['ttu_only_ms'] for r in rows), st.median(r['arkade_ms'] for r in rows), st.median(r['ours_ms'] for r in rows) / st.median(r['arkade_ms'] for r in rows)))
 
 
+def time2():
+    """Task 2 (predictions_arkade_timing.md): the same timer for both programs: CUDA events around the whole search (ours: ttu_one + top 50 kernel with no host sync between; Arkade: its owlLaunch2D),
+    warm (first launch discarded), median of 10 per process, 3 processes each, interleaved. Run after build, gate, first and exact on the new build."""
+    rows = []
+    for rep in range(3):
+        j = ours('time2_ours_r%d' % rep, TOP + '/q.csv', WARPS, BLOCKS, ['--topk', str(K), '--repeat', '11'])
+        o, tk = j['ttu_ms'][1:], j['topk_ms'][1:]
+        env = dict(os.environ, DEVOUT='1', CB_OFF='1', CUDA_DEVICE_ORDER='PCI_BUS_ID', CUDA_VISIBLE_DEVICES='1', ARK_REPS='10')
+        if subprocess.run(['nvidia-smi', '-i', '1', '--query-compute-apps=pid', '--format=csv,noheader'], capture_output=True, text=True).stdout.strip(): sys.exit('STOP: GPU 1 has a compute process')
+        p = subprocess.run(['timeout', '-k', '2', '300', ARK + '/sample01-knn', TOP + '/ark_u.txt', '100000', str(NQ), repr(info()['R'])], cwd=ARK, env=env, capture_output=True, text=True)
+        m = re.search(r'KERNEL_REPS((?: [0-9.]+)+)', p.stdout)
+        if not m: sys.exit('STOP: no KERNEL_REPS line\n' + p.stdout[-1500:] + p.stderr[-800:])
+        a = [float(x) for x in m.group(1).split()]
+        rows.append(dict(ours=o, ours_topk=tk, arkade=a)); print(rep, 'ours median %.4f (min %.4f max %.4f) top50 %.4f | Arkade median %.4f (min %.4f max %.4f)' % (st.median(o), min(o), max(o), st.median(tk), st.median(a), min(a), max(a)), flush=True)
+    json.dump(rows, open('%s/time2_%s.json' % (RAW, O1.stamp()), 'x'))
+    mo, ma = st.median(st.median(r['ours']) for r in rows), st.median(st.median(r['arkade']) for r in rows)
+    print('median of process medians: ours %.4f ms, Arkade %.4f ms, ratio %.3f (uniform 100,000 points, 10,112 queries, K 50, RTX 6000 Ada GPU 1)' % (mo, ma, mo / ma))
+
+
 if __name__ == '__main__':
-    dict(data=data, build=build, gate=gate, first=first, exact=exact, time=timing)[sys.argv[1]]()
+    dict(data=data, build=build, gate=gate, first=first, exact=exact, time=timing, time2=time2)[sys.argv[1]]()
