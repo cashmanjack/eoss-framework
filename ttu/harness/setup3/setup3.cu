@@ -109,6 +109,7 @@ static int omm_classify(double cx, double cy, double r, const float2 *v)
     if (mx < r - eps) return 0; if (mn > r + eps) return 1; return 2;
 }
 #include "setup3_params.h"
+#include "poke.h"
 
 #define N 96
 #define MAXW 32   // one block; the register count build_patch declares sets the real limit
@@ -481,6 +482,7 @@ int main(int argc, char **argv)
     const char *dump_r3 = nullptr;   // Prec_1: append register 3 (1 = the session returned a candidate) of every lane, last launch of each chunk
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
+    const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
     int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
@@ -488,6 +490,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--smtable") && a + 1 < argc) { std::ifstream tf(argv[++a]); std::string ln; while (std::getline(tf, ln)) { if (ln.empty() || ln[0] == '#') continue; std::istringstream ts(ln); unsigned v; while (ts >> v) SMTAB.push_back(v); } if (SMTAB.empty()) { fprintf(stderr, "empty --smtable\n"); return 2; } }
         else if (!strcmp(argv[a], "--sm120")) sm120 = true;   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
+        else if (!strcmp(argv[a], "--poke") && a + 1 < argc) poke_file = argv[++a];
         else if (!strcmp(argv[a], "--ommflag")) omm_flag = 1;   // pipeline flag allowOpacityMicromaps only, no micromap array (which of the two changes the traversal setup word c3_34?)
         else if (!strcmp(argv[a], "--omm") && a + 1 < argc) omm_level = atoi(argv[++a]);   // 2 state opacity micromap array at this subdivision level (1 to 8) on the triangle scene; use with --gopaque (no any hit)
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
@@ -880,6 +883,16 @@ int main(int argc, char **argv)
         printf("leaf-far: OptiX made intersection calls for %zu of %u rays\n", bad, NR); if (bad > NR / 1000 && !getenv("LEAF_KEEP")) { fprintf(stderr, "--leaf-far: too many rays still enter a leaf\n"); return 5; } }
     if (gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; CK(cudaDeviceSynchronize()); printf("gas patched after the OptiX reference launch\n"); }
     if (dump_ref) { FILE *rf = fopen(dump_ref, "wb"); fwrite(ref.data(), sizeof(RefOut), NR, rf); fclose(rf); }
+    if (poke_file) {   // after every OptiX launch (OptiX never traverses an edited tree), before the TTU launch
+        if (aabb || ias || s2 || decoy || gas_patch) { fprintf(stderr, "--poke: plain triangle GAS only\n"); return 2; }
+        std::vector<unsigned char> img(bs.outputSizeInBytes), after, back(bs.outputSizeInBytes); CK(cudaMemcpy(img.data(), (void *)gas, img.size(), cudaMemcpyDeviceToHost));
+        const std::string ptext = read_file(poke_file); std::string rep, perr; std::vector<PokeWord> pw;
+        if (!poke_plan(ptext, img, after, rep, perr) || !poke_parse(ptext, pw, perr)) { fprintf(stderr, "--poke refused: %s\n", perr.c_str()); return 3; }
+        for (const PokeWord &w : pw) CK(cudaMemcpy((void *)(gas + w.off), &w.val, 4, cudaMemcpyHostToDevice));
+        CK(cudaDeviceSynchronize()); CK(cudaMemcpy(back.data(), (void *)gas, back.size(), cudaMemcpyDeviceToHost));
+        if (back != after) { fprintf(stderr, "--poke: the GAS read back differs from the checked edit\n"); return 3; }
+        printf("%s; read back equal (%zu bytes)\n", rep.c_str(), back.size());
+    }
 
     // ---- checks before anything is handed to ttu_one -----------------------------
     const unsigned long long A = inst[0];
