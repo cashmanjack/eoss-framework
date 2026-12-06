@@ -3,7 +3,7 @@ Inputs: uniform 262,144 (queries = points) and Porto 1M with queries = points (1
 and the directories moved to /dev/shm/knnq; sustained windows and sampler as Energy_2 krun; CLOVER side is Energy_3 clover_energy on the SAME point files.
 Stage gate (stage 0 first), smallest launch first, hit and miss cases (Knn_3 cases), every list checked against the CPU exact lists.
 
-    /usr/bin/python3 run.py data | build | gate | first | one NAME | ours REPS_uniform REPS_porto | clover | all-clover"""
+    /usr/bin/python3 run.py data | build | gate | first | one NAME | ours NAME:REPS ... | clover [NAME ...]"""
 import importlib.util, json, os, statistics as st, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); BENCH = os.path.join(HERE, '..')
 sys.path.insert(0, os.path.join(BENCH, 'Energy_2'))
@@ -26,7 +26,17 @@ _bdir = K3.bdir
 K3.bdir = lambda cap, what: _bdir(cap, what) + ('_r%d' % ROUNDS if what == '_s1' and ROUNDS != 1000 else '')
 
 
-def data(): K3.K1.data()
+EXTRA = {'porto65k': 65536, 'porto131k': 131072, 'porto262k': 262144}   # Porto, first N points as points AND queries (the 1M run is refused by the round budget, F705)
+for _n, _c in EXTRA.items():
+    if os.path.exists('%s/pts_%s.csv' % (TOP, _n)): K3.SETS[_n] = dict(n=_c, q=_c, r0=K3.SETS['porto']['r0'], cap=8192)
+
+
+def data():
+    K3.K1.data()
+    for n, c in EXTRA.items():
+        for w in ('pts', 'q'):
+            f = '%s/%s_%s.csv' % (TOP, w, n)
+            if not os.path.exists(f): open(f, 'w').writelines(open(TOP + '/pts_porto.csv').readlines()[:c])
 
 
 def build():
@@ -45,13 +55,13 @@ def gate(): K3.gate()
 def first(): K3.first()
 
 
-def ours(reps_by_input):
+def ours(reps_by_input):   # {input: reps}
     out = {}
     subprocess.run(['nvcc', '-O2', '-arch=sm_89', '-o', TOP + '/warm', os.path.join(K3.A.ROOT, 'ttu', 'bench', 'Base_1', 'warm.cu')], check=True, env=K3.O.ENV, capture_output=True)
-    for n, s in K3.SETS.items():
-        idle = sampler.idle(4.0); K3.warm()
+    for n, reps in reps_by_input.items():
+        s = K3.SETS[n]; idle = sampler.idle(4.0); K3.warm()
         with sampler.Sampler() as S:
-            j, ids, d = K3.ours(n, reps_by_input[n], [], 'sust_%s' % n)
+            j, ids, d = K3.ours(n, reps, [], 'sust_%s' % n)
             R = j['reps']
         w = K3.wrong(n, ids, d)
         if w or max(x['left_active'] for x in R): sys.exit('STOP: %d wrong lists for %s' % (w, n))
@@ -64,16 +74,17 @@ def ours(reps_by_input):
     json.dump(out, open('%s/sust_knn_%s.json' % (RAW, K3.O.stamp()), 'x'), indent=1)
 
 
-def clover():
+def clover(names=None):
     E3 = load('e3', os.path.join(BENCH, 'Energy_3', 'run.py'))
     E3.TOP = '/dev/shm/e3'; E3.RAW = RAW + '/clover'
-    E3.ROWS = {'u262_hubs': (2, TOP + '/pts_uniform.csv', 262144, 262144, 1000), 'porto_hubs': (2, TOP + '/pts_porto.csv', 1000000, 1000000, 1000)}
+    E3.ROWS = {'uniform': (2, TOP + '/pts_uniform.csv', 262144, 262144, 1000)}
+    E3.ROWS.update({n: (2, '%s/pts_%s.csv' % (TOP, n), c, c, 1000) for n, c in EXTRA.items()})
     if not os.path.exists(E3.TOP + '/clover_energy'): E3.build()
-    for nm in E3.ROWS: E3.row(nm)
+    for nm in (names or E3.ROWS): E3.row(nm)
 
 
 if __name__ == '__main__':
     c = sys.argv[1]
-    if c == 'ours': ours({'uniform': int(sys.argv[2]), 'porto': int(sys.argv[3])})
-    elif c == 'clover': clover()
+    if c == 'ours': ours({a.split(':')[0]: int(a.split(':')[1]) for a in sys.argv[2:]})
+    elif c == 'clover': clover(sys.argv[2:])
     else: dict(data=data, build=build, gate=gate, first=first)[c]()
