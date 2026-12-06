@@ -31,3 +31,18 @@ So E1 held only for N = 100 (2 levels): the decode degrades smoothly with the nu
 **B. The hand built trees of F520 (Trav_sem), rerun here** (n01, n04, depth2, depth3, wide3, sibs8, nested; 32 single rays each, up to 7 nodes and 3 levels, own GAS patch): the F524 decode rebuilds the remaining visit order exactly in 100 % of 1,017 answers with the climb (list alone: 100 % except wide3, 172 of 229). So F524 reproduces on hand built trees on this GPU.
 **C. What I could not find.** On OptiX trees with 3 or more levels many node entries name valid nodes that the point is not in (their parent slot box misses the point by tens of grid units), mostly nodes of the last internal levels, often siblings of the current node (example, N = 1,000: the candidate sits in node 58; the exact walk's pending nodes are 60, 61 and 8; the entries name 58, 59 and 8). Tested and rejected: a constant address shift, lane mixing, the entry being a child block base, entry = node plus its later siblings, other starting points for the climb. Not explained; a hand built tree with the same fan out and OptiX's node layout (children of one node not in slot order, empty slots, the parent slot fields) is the next test.
 **Statement on F524 and F534** (plain): F524 (the returned words read as a short list plus a climb through the stored parent slot) holds on hand built trees of up to 3 levels (here and in F524) and on OptiX built trees of 2 levels; it does not hold on OptiX built trees of 3 or more levels. F534's rule (the climb bit appears exactly when more than three nodes wait) was derived on hand built trees only and has NOT been checked on OptiX trees here: with entries that do not match the pending nodes, the count of waiting nodes cannot be read from these words. Treat both as hand built tree results until the rule behind the larger trees is found.
+
+# Full capture (follow-up, 2026-12-06, tethys RTX 4090 GPU 1; stage 0 gate passed, one warp launches of 32 queries, no fault, no hang; chunk 409's earlier crash did not repeat)
+Raw notes/tethys/walkrec (chunks 0 to 408), notes/tethys/walkrec_raw_20261206.tgz (rest of uniform and Porto, 60 MB, extracted copy equal to the originals, sha256 equal after copy), words_uni_full.npz, words_porto_full.npz. Quota 45.2 GB before and 45.3 GB after (raw went to /dev/shm first).
+| | uniform 1M points, K 5 boxes, +z, F649's 40,960 queries | Porto 1M points, r 4.29e-6, +x, first 65,536 file queries |
+|---|---|---|
+| sessions per query | 22.7 (930,596) | 12.0 (783,639) |
+| leaf slot sequence equal to exact CPU walk | 35,155 (85.83 %) | 65,485 (99.92 %) |
+| CPU sequence is a subsequence of the words (extra slots only) | 5,805 queries, 6,321 extra slots (6,256 outside the decoded box, 65 inside) | 13 queries, 13 extra slots (all outside the box) |
+| words are a subsequence of the CPU sequence (slots missing) | 0 | 38 queries, 212 slots, ALL with 81 sessions: cut by the host path's 80 round limit |
+| other differences (order, other set) | 0 | 0 |
+| listed leaf items equal the leaves returned next | 930,596 of 930,596 | 783,604 of 783,639 (the 35 are in the 38 cut queries) |
+| CPU node reads that are dead ends (not in the words) | 19.1 % of 750,157 | 5.7 % of 709,954 |
+| node entries that name a node of the query's CPU walk | 3.4 % of 1,051,909 | 0.5 % of 736,668 |
+| sessions whose remaining order is rebuilt by list + climb | 88,000 of 930,596 (9.4 %), 0 queries | 133,307 of 783,639 (17 %), 15,875 queries |
+The uniform words list 889,799 answered slots, the number F652 found. W1 held (85.8 %) for uniform and was beaten for Porto (99.9 against 60 to 80). W2 held. W4 missed (see the node entry section).
