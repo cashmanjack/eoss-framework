@@ -177,9 +177,10 @@ def reorder_features(K, cfg, nsm):
     np.stack([P - np.float32(r), P + np.float32(r), P - np.float32(r)], 1).astype(np.float32).tofile(d + '/prep.tris')
     subprocess.run([sys.executable, os.path.join(bc.REPO, 'model', 'replay', 'make_table.py'), d + '/gas0.bin', d + '/prep.tris', d + '/prep.table'], env=dict(os.environ, ASSIGN=RP + '/assign'), check=True, capture_output=True)
     nr = os.path.getsize(d + '/rays0.bin') // 32
-    subprocess.run([RP + '/replay_aabb', d + '/prep.table', d + '/rays0.bin', str(nr), '0', d + '/rep.bin'], check=True, capture_output=True)
+    kenv = dict(os.environ, KCAP=str(K))   # RULE.md revision 2.15: a ray ends after K sphere hits in the replay too (F116), as in the program and in the primary prediction
+    subprocess.run([RP + '/replay_aabb', d + '/prep.table', d + '/rays0.bin', str(nr), '0', d + '/rep.bin'], check=True, capture_output=True, env=kenv)
     np.arange(nr, dtype=np.int32).tofile(d + '/order.bin'); nw = nr // 32; J, WARM = 52, 13; onewin = nw < 2 * nsm * J
-    env = dict(os.environ, NSM=str(nsm)); 
+    env = dict(os.environ, NSM=str(nsm), KCAP=str(K))
     if onewin: env['ONEWIN'] = '1'
     subprocess.run([RP + '/reuse_aabb', d + '/prep.table', d + '/rays0.bin', str(nr), d + '/order.bin', d + '/reuse.txt'], check=True, env=env, capture_output=True)
     rep = np.fromfile(d + '/rep.bin', np.int32).reshape(-1, 8); h = rhist(d + '/reuse.txt', 'nodes')
