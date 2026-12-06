@@ -89,6 +89,18 @@ __global__ void topk_kernel(const float4 *P, const float4 *Q, const unsigned *O,
     }
     for (int j = 0; j < K; ++j) { oi[(size_t)i * K + j] = bi[j]; od[(size_t)i * K + j] = bd[j]; }
 }
+// K entry register heap rehost (--knn-k K, K above 16: ids only in the out record, words 3..2+K, sorted by the kernel's distance): the distance of each id in float32 as topk_kernel computes it, entries not below r2 become -1.
+static bool g_topk_heap = false; static int KK = 16;
+__global__ void topk_heap_kernel(const float4 *P, const float4 *Q, const unsigned *O, unsigned OW, unsigned total, int K, float r2, int *oi, float *od)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= total) return;
+    const unsigned *o = O + (size_t)i * OW; const float4 q = Q[i];
+    for (int j = 0; j < K; ++j) {
+        const unsigned id = o[3 + j]; int oid = -1; float d2 = 3.4028235e38f;
+        if (id != 0xffffffffu) { const float4 p = P[id]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx)); if (d2 < r2) oid = (int)id; else d2 = 3.4028235e38f; }
+        oi[(size_t)i * K + j] = oid; od[(size_t)i * K + j] = d2;
+    }
+}
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
@@ -127,6 +139,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
+        else if (!strcmp(argv[a], "--knn-k") && a + 1 < argc) KK = atoi(argv[++a]);   // heap entries of the --knn build (build_rtnn.py --knn-k)
+        else if (!strcmp(argv[a], "--topk-heap")) g_topk_heap = true;   // with --topk K and --knn-k K: the post kernel reads the heap's ids instead of a candidate list
         else if (!strcmp(argv[a], "--topk") && a + 1 < argc) topk_k = atoi(argv[++a]);   // after ttu_one each launch: a plain CUDA kernel picks the K smallest distances (d2 < r2) per query from the stored ids (Arkade rehost, ark_topk); device buffer; ttu_ms then covers both launches
         else if (!strcmp(argv[a], "--topk-out") && a + 1 < argc) topk_out = argv[++a];   // per query K ids (int32, -1 empty) then, after all queries, K squared distances (float32, FLT_MAX empty), new file
         else if (!strcmp(argv[a], "--sustain") && a + 1 < argc) sustain_s = atof(argv[++a]);   // after the --repeat launches: the same launch again, back to back, for S seconds (Energy_2: power and clock under load); CLOCK_MONOTONIC window and launch count in the json
@@ -379,7 +393,7 @@ int main(int argc, char **argv)
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
         cudaEvent_t t0 = nullptr, t1 = nullptr;   // 2026-12-06 (Arkade timing, same timer): no host synchronization between the two kernels inside the e0..e1 span; the top kernel's own time is read after e1
-        if (topk_k && e == cudaSuccess) { CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); }
+        if (topk_k && e == cudaSuccess) { CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); if (g_topk_heap) topk_heap_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, TOTAL, topk_k, r2, dti, dtd); else topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); }
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); if (t0) { float tm; CK(cudaEventElapsedTime(&tm, t0, t1)); topk_ms.push_back(tm); } }
     }
@@ -418,18 +432,18 @@ int main(int argc, char **argv)
         if (knn_kind) {   // the reference heap: a CPU insert of the candidates in OptiX's call order (as the any hit program: accept if d < worst, place after equal distances)
             const unsigned *O = &outv[(size_t)i * OW]; const bool ocap_k = onbr[(size_t)i * S] > cap; capped += ocap_k; ++checked; maxnb = std::max(maxnb, onbr[(size_t)i * S]);
             const std::vector<unsigned> cand = mode == "inject" ? cpu : ox;
-            if (dump_heap) { static FILE *hf = nullptr; if (!hf) { hf = fopen(dump_heap, "wbx"); if (!hf) { fprintf(stderr, "cannot create %s\n", dump_heap); return 2; } } fwrite(O, 4, 35, hf); if (i + 1 == TOTAL) fclose(hf); }
+            if (dump_heap) { static FILE *hf = nullptr; if (!hf) { hf = fopen(dump_heap, "wbx"); if (!hf) { fprintf(stderr, "cannot create %s\n", dump_heap); return 2; } } fwrite(O, 4, KK == 16 ? 35 : 3 + KK, hf); if (i + 1 == TOTAL) fclose(hf); }
             const unsigned left_w = O[2]; unfinished += mode == "inject" ? (O[1] != (unsigned)inject_rounds) : (left_w == 0);
             if (ocap_k && mode != "inject") continue;   // the reference list was cut: not checked here (counted in capped_queries)
             const unsigned want_n = !strcmp(knn_kind, "none") ? 0u : (unsigned)cand.size();
             bool ok = O[0] == want_n;
             if (!strcmp(knn_kind, "full")) {
                 auto dist = [&](unsigned pp) { const float4 p = P[pp], q = Q[i]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; return fmaf(dz, dz, fmaf(dy, dy, dx * dx)); };
-                std::vector<std::pair<float, unsigned>> h(16, {FLT_MAX, 0xffffffffu});
-                for (unsigned pp : cand) { const float d = dist(pp); if (d < h[15].first) { int k = 15; while (k > 0 && h[k - 1].first > d) { h[k] = h[k - 1]; --k; } h[k] = {d, pp}; } }
-                std::vector<std::pair<unsigned, unsigned>> mine, ref; const float last = h[15].first;
-                for (int k = 0; k < 16; ++k) {
-                    const unsigned id = O[3 + k], db = O[19 + k]; ok &= db == fbits(h[k].first);
+                std::vector<std::pair<float, unsigned>> h(KK, {FLT_MAX, 0xffffffffu});
+                for (unsigned pp : cand) { const float d = dist(pp); if (d < h[KK - 1].first) { int k = KK - 1; while (k > 0 && h[k - 1].first > d) { h[k] = h[k - 1]; --k; } h[k] = {d, pp}; } }
+                std::vector<std::pair<unsigned, unsigned>> mine, ref; const float last = h[KK - 1].first;
+                for (int k = 0; k < KK; ++k) {
+                    const unsigned id = O[3 + k], db = KK == 16 ? O[19 + k] : (id != 0xffffffffu ? fbits(dist(id)) : fbits(FLT_MAX)); ok &= db == fbits(h[k].first);
                     if (id != 0xffffffffu) ok &= id < (unsigned)npts && fbits(dist(id)) == db;
                     if (bitsf(db) < last) mine.push_back({db, id}); if (h[k].first < last) ref.push_back({fbits(h[k].first), h[k].second});
                 }
