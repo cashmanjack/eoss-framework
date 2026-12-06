@@ -28,19 +28,23 @@ static bool slab(const float *b, const double *o, const double *id, double tmin,
     t0 = lo; return lo <= hi;
 }
 static int NN, NT, NL;
+static int KCAP = 0;   // R3 revision 2.15: end a ray after KCAP sphere hits (env KCAP, F116); 0 = off, as before
 static std::vector<Slot> sl; static std::vector<int32_t> ls, lt; static std::vector<float> tr;
 // fetch sequence of one ray: ids (node index, or NN + leaf slot)
 static void replay(const Ray8 &r, std::vector<int32_t> &seq)
 {
     seq.clear(); double o[3], d[3], id[3];
     for (int a = 0; a < 3; ++a) { o[a] = r.o[a]; d[a] = r.d[a]; id[a] = d[a] != 0 ? 1.0 / d[a] : 1e300; }
-    double best = r.tmax, t0; std::vector<E> st; st.push_back({0.f, 0, -1});
+    double best = r.tmax, t0; std::vector<E> st; st.push_back({0.f, 0, -1}); int sph = 0;
     while (!st.empty()) {
+        if (KCAP && sph >= KCAP) break;
         E e = st.back(); st.pop_back();
         if (e.t > best) continue;
         if (e.leaf >= 0) {
             seq.push_back(NN + e.leaf);
             // custom primitives (point queries): the traversal never shortens the ray, so there is nothing to update here
+            if (KCAP) for (int k = ls[e.leaf]; k < ls[e.leaf + 1]; ++k) { const float *v = &tr[(size_t)lt[k] * 9];
+                if (o[0] >= v[0] && o[0] <= v[3] && o[1] >= v[1] && o[1] <= v[4] && o[2] >= v[2] && o[2] <= v[5]) { double cx = 0.5 * ((double)v[0] + v[3]), cy = 0.5 * ((double)v[1] + v[4]), cz = 0.5 * ((double)v[2] + v[5]), rr = 0.5 * ((double)v[3] - v[0]); if ((o[0]-cx)*(o[0]-cx) + (o[1]-cy)*(o[1]-cy) + (o[2]-cz)*(o[2]-cz) <= rr * rr) ++sph; } }
             continue;
         }
         seq.push_back(e.node);
@@ -75,6 +79,7 @@ static void stackdist(const std::vector<Acc> &s, std::vector<int32_t> &last, His
 }
 int main(int argc, char **argv)
 {
+    if (getenv("KCAP")) KCAP = atoi(getenv("KCAP"));
     FILE *f = fopen(argv[1], "rb"); int32_t hdr[3]; fread(hdr, 4, 3, f); NN = hdr[0]; NT = hdr[1]; NL = hdr[2];
     sl.resize((size_t)NN * 12); fread(sl.data(), sizeof(Slot), sl.size(), f);
     ls.resize(NL + 1); fread(ls.data(), 4, NL + 1, f); lt.resize(ls[NL]); fread(lt.data(), 4, lt.size(), f); tr.resize((size_t)NT * 9); fread(tr.data(), 4, tr.size(), f); fclose(f);

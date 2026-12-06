@@ -35,6 +35,7 @@ int main(int argc, char **argv)
     std::vector<int32_t> lt(ls[NL]); fread(lt.data(), 4, lt.size(), f);
     std::vector<float> tr((size_t)NT * 9); fread(tr.data(), 4, tr.size(), f); fclose(f);
     const long nr = atol(argv[3]); const int order = atoi(argv[4]);
+    const int KCAP = getenv("KCAP") ? atoi(getenv("KCAP")) : 0;   // R3 revision 2.15: end a ray after KCAP sphere hits (F116); 0 = off, as before
     std::vector<Ray8> rays(nr); f = fopen(argv[2], "rb"); fread(rays.data(), sizeof(Ray8), nr, f); fclose(f);
     std::vector<int32_t> out(nr * 8); std::vector<int32_t> pq3; if (argc > 6) pq3.assign((size_t)nr * 24, 0);
     for (long i = 0; i < nr; ++i) {
@@ -46,7 +47,9 @@ int main(int argc, char **argv)
         auto empty = [&]() { return order ? pq.empty() : st.empty(); };
         auto pop = [&]() { E e; if (order) { e = pq.top(); pq.pop(); } else { e = st.back(); st.pop_back(); } return e; };
         double t0; push({0.f, 0, -1});   // the root is always fetched
+        int sph = 0;
         while (!empty()) {
+            if (KCAP && sph >= KCAP) break;
             E e = pop();
             if (e.t > best) continue;
             if (e.leaf >= 0) {   // leaf slot: test its triangles
@@ -54,7 +57,7 @@ int main(int argc, char **argv)
                 bool anyc = false;
                 for (int k = ls[e.leaf]; k < ls[e.leaf + 1]; ++k) {   // custom primitives: the "triangle" holds the primitive's box (lo xyz, hi xyz, 3 unused floats): a candidate if the query point is inside it
                     const int p = lt[k]; ++tris; const float *v = &tr[(size_t)p * 9];
-                    if (o[0] >= v[0] && o[0] <= v[3] && o[1] >= v[1] && o[1] <= v[4] && o[2] >= v[2] && o[2] <= v[5]) { ++hits; anyc = true; }
+                    if (o[0] >= v[0] && o[0] <= v[3] && o[1] >= v[1] && o[1] <= v[4] && o[2] >= v[2] && o[2] <= v[5]) { ++hits; anyc = true; if (KCAP) { double cx = 0.5 * ((double)v[0] + v[3]), cy = 0.5 * ((double)v[1] + v[4]), cz = 0.5 * ((double)v[2] + v[5]), rr = 0.5 * ((double)v[3] - v[0]); if ((o[0]-cx)*(o[0]-cx) + (o[1]-cy)*(o[1]-cy) + (o[2]-cz)*(o[2]-cz) <= rr * rr) ++sph; } }
                 }
                 if (anyc) ++leafc;
                 continue;

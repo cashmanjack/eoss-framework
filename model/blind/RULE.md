@@ -313,3 +313,20 @@ Tool hash after the code of revision 2.14:
 Written before any blind dataset exists. Row R2 stays as in revision 2.13. On Porto 1M with queries = points the measured quantity is dominated by ONE outlier query: the search needs 21 rounds, and rounds 16 to 21
 are 379 of 440 ms (original) and 388 of 420 ms (register heap) of the launch sum (F580), giving R2 1.05 against the predicted 3.57. F640 (tethys) found one query there that is offered about all 1,000,000 points.
 A dataset with such a point can be expected to miss R2 for this reason. The row's queries are not changed: choosing them after seeing this would be tuning.
+
+## Revision, 2026-12-05 (revision 2.15, triton, before any blind dataset exists): row R3 features use a replay that ends a ray after K sphere hits; a feature fix, constants unchanged
+
+**Bug.** The CPU replay behind R3 (model/replay) never ended a ray. The program ends a ray after K sphere hits (F116), and the primary prediction already uses that. On Porto 1M (K 50) the replay counted 30,226 primitives per query where the program tests about 1,000, so the form gave 169,000 cycles per query against about 5,500 measured, and the ratio was 1.005 by construction (the order term was 1 percent of the total). The dry run measured 2.18. See F587, model/results_r3_porto.md. The reason for this revision is F116 and the absolute mismatch, not the 2.18.
+
+1. `replay_aabb` and `reuse_aabb` take the environment variable KCAP (0 or unset: off, output byte identical to before); with KCAP = K a ray ends after K sphere hits in traversal order. `blind_primary.reorder_features` sets KCAP to the row's K.
+2. Form and constants of R3 are unchanged (FROZEN.md). The F127 fit used untruncated features on datasets where the ball holds about K points; there the change is small (100,000 uniform, K 50: 1.295 to 1.272).
+3. **Not fixed, stated:** capped, Porto R3 is 1.002 against 2.18 measured. The form has no term for where the candidate points sit in memory. R3 is expected to miss again on a dataset whose balls hold many more than K points. The row stays in the score.
+4. Dry run files written before this revision stay as they are (R3 1.005).
+
+Tool hashes after the code of revision 2.15:
+
+```
+4007bb307871  model/blind_tools/blind_primary.py
+d2012547893a  model/replay/replay_aabb.cpp
+746f1e8281d4  model/replay/reuse_aabb.cpp
+```
