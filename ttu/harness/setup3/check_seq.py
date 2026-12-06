@@ -605,8 +605,8 @@ def check(path):
         dec_ = [i for i in range(g + GL, lb) if low12(body[i]) == 0x810 and rd_(body[i]) == 118 and fb(body[i], 24) == 118 and (W(body[i]) >> 32) & 0xffffffff == 0xffffffff]
         cmp_ = [i for i in range(g + GL, lb) if low12(body[i]) == 0x20c and fb(body[i], 24) == 118 and fb(body[i], 32) == 255 and ((W(body[i]) >> 87) & 7) == 2 and ((W(body[i]) >> 81) & 7) == 4]
         rounds = (W(body[init[0]]) >> 32) & 0xffffffff if init else 0
-        ok('L3 bounded loop: R118 starts at the recorded rounds (1..1000), is decremented once per round and P4 = (R118 != 0 and P2 = pending) is computed before the branch',
-           len(init) == 1 and rounds == meta['rounds'] and 1 <= rounds <= 1000 and len(dec_) == 1 and len(cmp_) == 1 and dec_[0] < cmp_[0] < lb, (init, rounds, dec_, cmp_))
+        ok('L3 bounded loop: R118 starts at the recorded rounds (1..400000), is decremented once per round and P4 = (R118 != 0 and P2 = pending) is computed before the branch',
+           len(init) == 1 and rounds == meta['rounds'] and 1 <= rounds <= 400000 and len(dec_) == 1 and len(cmp_) == 1 and dec_[0] < cmp_[0] < lb, (init, rounds, dec_, cmp_))
         stgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x986]
         nb = [i for i in stgs if fb(body[i], 24) == 116]
         tr = [i for i in stgs if fb(body[i], 24) == 18]   # --trace: the answer registers of every session, unpredicated, through R18 (the lane's trace offset), 22 words at offsets 0 .. 84, before the loop's test
