@@ -52,6 +52,14 @@ LANE_WORDS, OUT_WORDS, R_LANE = 12, 68, 94                                  # R9
 H_K, H_D, H_ID, H_M, KNN_REGS, FLT_MAX_BITS = 16, 128, 144, (160, 161, 162), 168, 0x7f7fffff
 
 
+def set_knn_k(k):
+    """--knn-k K (2026-12-06, Jack approved the checker change for it): a K entry heap. Distances R128..R(127+K), ids R(128+K).., three masks R(128+2K).., declared registers 2K+136 (K 16: the layout above, byte identical builds).
+    K above 16 stores the ids only (the out record has fewer than 96 store slots): the host recomputes the distances and drops entries beyond the radius."""
+    global H_K, H_D, H_ID, H_M, KNN_REGS
+    assert 1 <= k <= 61, 'knn-k 1..61'
+    H_K, H_D, H_ID, H_M, KNN_REGS = k, 128, 128 + k, (128 + 2 * k, 129 + 2 * k, 130 + 2 * k), 136 + 2 * k
+
+
 def pred_bits(b, p, neg=0):
     return B(W(b) & ~(0xf << 12) | (p << 12) | (neg << 15))
 
@@ -68,9 +76,10 @@ def knn_insert(dreg=108, idreg=107, p=4):
     """The heap insert of one candidate: distance bits in R<dreg>, id in R<idreg>, every instruction guarded @P<p>."""
     P4 = (p, 0); m = lambda i: H_M[i % 3]
     sel = lambda rd, mask, new, old, stall: lop3_sel(rd, mask, new, old, stall, p)
-    out = [A.isub(m(15), dreg, H_D + 15, pg=P4, stall=1), A.isub(m(14), dreg, H_D + 14, pg=P4, stall=7),
-           A.sar_s32(m(15), m(15), 31, pg=P4, stall=1), A.sar_s32(m(14), m(14), 31, pg=P4, stall=7)]
-    for i in range(15, 0, -1):
+    L = H_K - 1
+    out = [A.isub(m(L), dreg, H_D + L, pg=P4, stall=1), A.isub(m(L - 1), dreg, H_D + L - 1, pg=P4, stall=7),
+           A.sar_s32(m(L), m(L), 31, pg=P4, stall=1), A.sar_s32(m(L - 1), m(L - 1), 31, pg=P4, stall=7)]
+    for i in range(L, 0, -1):
         if i >= 2: out.append(A.isub(m(i - 2), dreg, H_D + i - 2, pg=P4, stall=1))   # reads d[i-2] before it changes; m(i-2) shares the register of m(i+1), already used
         out += [sel(H_D + i, m(i), dreg, H_D + i, 1), sel(H_ID + i, m(i), idreg, H_ID + i, 7),
                 sel(H_D + i, m(i - 1), H_D + i - 1, H_D + i, 1), sel(H_ID + i, m(i - 1), H_ID + i - 1, H_ID + i, 1)]
@@ -82,6 +91,7 @@ def knn_insert(dreg=108, idreg=107, p=4):
 def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, lane0=False, timing=False, fix=0, sched=False, quad=False, cap=64, knn=None, knn4=False, width=4):
     assert width in (2, 4, 8) and (width == 4 or quad), '--width: with --quad'
     assert not knn4 or knn == 'full', '--knn4: with --knn full'
+    assert not knn4 or H_K == 16, '--knn4 is written for K 16'
     assert knn is None or (knn in ('full', 'dist') and fix == 3 and sched and not quad), '--knn: with --fix 3 --sched, no --quad'
     assert cap == 64 or (fix == 3 and 64 < cap < 1 << 20), '--cap: with --fix 3'
     CAP, OUT_WORDS, QUAD_OUT_WORDS = cap, cap + 4, cap + (OCT_OUT_EXTRA if width == 8 else 8)   # out record: 0 count, 1 sessions, 2 rounds left, 3.. neighbour ids (host --cap N)
@@ -288,7 +298,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     outs = [(80 + k, r) for k, r in enumerate(LAST_ANS)] + [(6, R_CNT), (7, R_SES), (8, R_T0S), (9, R_T1S), (10, R_C0), (11, R_T1), (13, R_LEFT)]
     if timing: outs = [(6, R_CNT), (7, R_SES), (13, R_LEFT)]   # timing build: no clocks, no last answer words
     if fix == 3: outs = [(0, R_CNT), (1, R_SES), (2, R_LEFT)]
-    if knn: outs += [(3 + i, H_ID + i) for i in range(H_K)] + [(19 + i, H_D + i) for i in range(H_K)]
+    if knn: outs += [(3 + i, H_ID + i) for i in range(H_K)] + ([(3 + H_K + i, H_D + i) for i in range(H_K)] if H_K == 16 else [])   # K 16: ids at 3..18, distances at 19..34 (as always); K != 16: ids only
     for slot, reg in outs:
         body.append(field(stg[slot], 32, reg))
     if debug:   # DEBUG ONLY (fails check_seq L4, never run on a TTU build): the inline temporaries to slots 20 ..
@@ -303,7 +313,7 @@ def build(stage, binpath, out, rounds, inline='full', debug=False, trace=False, 
     old = BP.set_regcount(p.data, sec[0][2], nregs); assert old
     p.save(out)
     sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
-    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'knn4': bool(knn4), 'width': width if quad else 1, 'top_reg': H_M[2] if knn else QA8[-1] + 1 if width == 8 else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
+    meta = {'stage': stage, 'remap': False, 'regmap': {}, 'knn': knn, 'knn_k': H_K if knn else None, 'knn4': bool(knn4), 'width': width if quad else 1, 'top_reg': H_M[2] if knn else QA8[-1] + 1 if width == 8 else R_CNT2, 'clk': [R_T0, R_T1], 'gt': [22, 24], 'twice': False, 'sibling': False, 'sm': 89, 'inputs': inputs,
             'outputs': sorted(set(s for s, _ in outs)), 'in_ptr': IN_PTR, 'section': sec[0][2], 'group_index': g, 'group_len': 19, 'groups': [g], 'sha256': sha, 'regs': nregs,
             'emit': True, 'rtnn': 1, 'rounds': rounds, 'inline': inline, 'trace': bool(trace), 'lane0': bool(lane0), 'timing': bool(timing), 'fix': fix, 'sched': bool(sched), 'quad': bool(quad), 'cap': cap, 'inner': list(inner) if inner else None, 'loop_top': top, 'loop_bra': loop_bra}
     json.dump(meta, open(out + '.layout.json', 'w'), indent=1)
@@ -315,5 +325,6 @@ if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('--stage', type=int, choices=[0, 1], required=True); a.add_argument('--bin', required=True); a.add_argument('--out', required=True)
     a.add_argument('--rounds', type=int, default=100); a.add_argument('--debug', action='store_true'); a.add_argument('--trace', action='store_true'); a.add_argument('--lane0', action='store_true'); a.add_argument('--timing', action='store_true'); a.add_argument('--fix', type=int, default=0); a.add_argument('--sched', action='store_true'); a.add_argument('--quad', action='store_true'); a.add_argument('--cap', type=int, default=64); a.add_argument('--inline', choices=['full', 'none', 'rec', 'pts', 'math'], default='full'); a.add_argument('--knn', choices=['full', 'dist']); a.add_argument('--knn4', action='store_true'); a.add_argument('--width', type=int, default=4, choices=[2, 4, 8])
-    x = a.parse_args()
+    a.add_argument('--knn-k', type=int, default=16, help='heap entries of --knn (default 16; above 16 the out record holds the ids only)')
+    x = a.parse_args(); set_knn_k(x.knn_k)
     build(x.stage, x.bin, x.out, x.rounds, x.inline, x.debug, x.trace, x.lane0, x.timing, x.fix, x.sched, x.quad, x.cap, x.knn, x.knn4, x.width)
