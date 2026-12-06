@@ -91,6 +91,23 @@
 #include <sstream>
 #include <string>
 #include <vector>
+// --omm L (Omm_2, 2026-12-06): a 2 state opacity micromap array (unknown = opaque) at subdivision level L on the triangle scene, micromap (primitive index & 3) = a disc shaped hole around barycentrics (1/3, 1/3) of radius 0.15, 0.25, 0.35, 0.45.
+// Host code only (the traversal group and every build are unchanged). Needs ttu/bench/Omm_1/omm_bary.cpp linked in (a plain C++ unit: OptiX's index to barycentrics helper has no host path inside a CUDA unit); weak, so builds without it still link.
+void omm_bary(unsigned t, unsigned L, float *b) __attribute__((weak));
+static double omm_dseg(double px, double py, double ax, double ay, double bx, double by)
+{ const double dx = bx - ax, dy = by - ay; double t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy); t = std::max(0.0, std::min(1.0, t)); const double qx = ax + t * dx - px, qy = ay + t * dy - py; return std::sqrt(qx * qx + qy * qy); }
+// 0 transparent (the whole micro triangle inside the hole), 1 opaque (whole outside), 2 unknown (kept as opaque in a 2 state map)
+static int omm_classify(double cx, double cy, double r, const float2 *v)
+{
+    double mx = 0; for (int k = 0; k < 3; ++k) mx = std::max(mx, std::hypot(v[k].x - cx, v[k].y - cy));
+    double mn;
+    auto sgn = [&](double ax, double ay, double bx, double by) { return (cx - bx) * (ay - by) - (ax - bx) * (cy - by); };
+    const double d1 = sgn(v[0].x, v[0].y, v[1].x, v[1].y), d2 = sgn(v[1].x, v[1].y, v[2].x, v[2].y), d3 = sgn(v[2].x, v[2].y, v[0].x, v[0].y);
+    const bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+    if (!(neg && pos)) mn = 0; else mn = std::min({omm_dseg(cx, cy, v[0].x, v[0].y, v[1].x, v[1].y), omm_dseg(cx, cy, v[1].x, v[1].y, v[2].x, v[2].y), omm_dseg(cx, cy, v[2].x, v[2].y, v[0].x, v[0].y)});
+    const double eps = 1e-6;
+    if (mx < r - eps) return 0; if (mn > r + eps) return 1; return 2;
+}
 #include "setup3_params.h"
 
 #define N 96
@@ -464,13 +481,15 @@ int main(int argc, char **argv)
     const char *dump_r3 = nullptr;   // Prec_1: append register 3 (1 = the session returned a candidate) of every lane, last launch of each chunk
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
-    bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
         else if (!strcmp(argv[a], "--smtable") && a + 1 < argc) { std::ifstream tf(argv[++a]); std::string ln; while (std::getline(tf, ln)) { if (ln.empty() || ln[0] == '#') continue; std::istringstream ts(ln); unsigned v; while (ts >> v) SMTAB.push_back(v); } if (SMTAB.empty()) { fprintf(stderr, "empty --smtable\n"); return 2; } }
         else if (!strcmp(argv[a], "--sm120")) sm120 = true;   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
+        else if (!strcmp(argv[a], "--ommflag")) omm_flag = 1;   // pipeline flag allowOpacityMicromaps only, no micromap array (which of the two changes the traversal setup word c3_34?)
+        else if (!strcmp(argv[a], "--omm") && a + 1 < argc) omm_level = atoi(argv[++a]);   // 2 state opacity micromap array at this subdivision level (1 to 8) on the triangle scene; use with --gopaque (no any hit)
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
         else if (!strcmp(argv[a], "--leaf-far")) leaf_far = true;
         else if (!strcmp(argv[a], "--dump-r3") && a + 1 < argc) dump_r3 = argv[++a];
@@ -566,6 +585,32 @@ int main(int argc, char **argv)
         OptixBuildInput &bi = bis[g]; bi = {}; bi.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
         bi.triangleArray.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3; bi.triangleArray.numVertices = (unsigned)v.size() * 3;
         bi.triangleArray.vertexBuffers = &dverts[g]; bi.triangleArray.flags = &gflags; bi.triangleArray.numSbtRecords = 1;
+        if (omm_level > 0 && !aabb) {
+            if (!omm_bary || omm_level > 8 || ng != 1) { fprintf(stderr, "--omm L (1..8): one build input, and omm_bary.cpp linked in\n"); return 2; }
+            const int L = omm_level; const float radii[4] = {0.15f, 0.25f, 0.35f, 0.45f}; const unsigned nmicro = 1u << (2 * L); const size_t raw = std::max<size_t>(1, (nmicro + 7) / 8), stride = (raw + 127) / 128 * 128;
+            std::vector<unsigned char> data(4 * stride, 0); std::vector<OptixOpacityMicromapDesc> desc(4); double unk[4];
+            for (int p = 0; p < 4; ++p) {
+                unsigned nu = 0;
+                for (unsigned t = 0; t < nmicro; ++t) {
+                    float bb[6]; omm_bary(t, (unsigned)L, bb); const float2 vv[3] = {{bb[0], bb[1]}, {bb[2], bb[3]}, {bb[4], bb[5]}};
+                    const int c = omm_classify(1.0 / 3, 1.0 / 3, radii[p], vv); nu += c == 2; const unsigned stt = c == 0 ? 0 : 1; data[p * stride + t / 8] |= (unsigned char)(stt << (t % 8));
+                }
+                unk[p] = (double)nu / nmicro; desc[p].byteOffset = (unsigned)(p * stride); desc[p].subdivisionLevel = (unsigned short)L; desc[p].format = (unsigned short)OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE;
+            }
+            printf("omm level %d: 2 state, unknown (kept opaque) fraction per pattern %.4f %.4f %.4f %.4f\n", L, unk[0], unk[1], unk[2], unk[3]);
+            CUdeviceptr din, ddesc, dtmp, domm, didx; CK(cudaMalloc((void **)&din, data.size())); CK(cudaMemcpy((void *)din, data.data(), data.size(), cudaMemcpyHostToDevice));
+            CK(cudaMalloc((void **)&ddesc, 4 * sizeof(OptixOpacityMicromapDesc))); CK(cudaMemcpy((void *)ddesc, desc.data(), 4 * sizeof(OptixOpacityMicromapDesc), cudaMemcpyHostToDevice));
+            static OptixOpacityMicromapHistogramEntry he; he = {4, (unsigned)L, OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE};
+            OptixOpacityMicromapArrayBuildInput mi{}; mi.flags = OPTIX_OPACITY_MICROMAP_FLAG_PREFER_FAST_TRACE; mi.inputBuffer = din; mi.perMicromapDescBuffer = ddesc; mi.perMicromapDescStrideInBytes = 0; mi.numMicromapHistogramEntries = 1; mi.micromapHistogramEntries = &he;
+            OptixMicromapBufferSizes ms{}; OX(optixOpacityMicromapArrayComputeMemoryUsage(ctx, &mi, &ms));
+            CK(cudaMalloc((void **)&domm, ms.outputSizeInBytes)); CK(cudaMalloc((void **)&dtmp, std::max<size_t>(ms.tempSizeInBytes, 16)));
+            OptixMicromapBuffers mb{}; mb.output = domm; mb.outputSizeInBytes = ms.outputSizeInBytes; mb.temp = dtmp; mb.tempSizeInBytes = ms.tempSizeInBytes;
+            OX(optixOpacityMicromapArrayBuild(ctx, 0, &mi, &mb)); CK(cudaDeviceSynchronize());
+            const size_t NT = v.size(); std::vector<int> idx(NT); for (size_t i = 0; i < NT; ++i) idx[i] = (int)(i & 3); CK(cudaMalloc((void **)&didx, NT * 4)); CK(cudaMemcpy((void *)didx, idx.data(), NT * 4, cudaMemcpyHostToDevice));
+            static OptixOpacityMicromapUsageCount uc; uc = {}; uc.count = (unsigned)NT; uc.subdivisionLevel = (unsigned)L; uc.format = OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE;
+            OptixBuildInputOpacityMicromap &om = bi.triangleArray.opacityMicromap; om.indexingMode = OPTIX_OPACITY_MICROMAP_ARRAY_INDEXING_MODE_INDEXED; om.opacityMicromapArray = domm; om.indexBuffer = didx; om.indexSizeInBytes = 4; om.indexStrideInBytes = 0; om.indexOffset = 0;
+            om.numMicromapUsageCounts = 1; om.micromapUsageCounts = &uc;
+        }
         if (aabb) {   // custom primitives: one box per Tri (min and max over its three vertices), 6 floats each
             std::vector<float> bb; for (const Tri &t : v) { bb.push_back(fminf(t.a.x, fminf(t.b.x, t.c.x))); bb.push_back(fminf(t.a.y, fminf(t.b.y, t.c.y))); bb.push_back(fminf(t.a.z, fminf(t.b.z, t.c.z)));
                                                             bb.push_back(fmaxf(t.a.x, fmaxf(t.b.x, t.c.x))); bb.push_back(fmaxf(t.a.y, fmaxf(t.b.y, t.c.y))); bb.push_back(fmaxf(t.a.z, fmaxf(t.b.z, t.c.z))); }
@@ -697,6 +742,7 @@ int main(int argc, char **argv)
     po.numPayloadValues = 7; po.numAttributeValues = 2;
     po.pipelineLaunchParamsVariableName = "params";
     po.usesPrimitiveTypeFlags = aabb ? OPTIX_PRIMITIVE_TYPE_FLAGS_CUSTOM : OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE;
+    po.allowOpacityMicromaps = (omm_level > 0 || omm_flag) ? 1 : 0;
     std::string ptx = read_file(argv[1]); char log[4096]; size_t ls = sizeof log; OptixModule m;
     OX(optixModuleCreate(ctx, &mo, &po, ptx.c_str(), ptx.size(), log, &ls, &m));
     OptixProgramGroupOptions go{}; OptixProgramGroupDesc d[3] = {};

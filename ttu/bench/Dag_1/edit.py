@@ -4,6 +4,7 @@
 the pokes are applied to a COPY of the dump and a CPU walk (visit cap, cycle detection) predicts what a ray would be offered.
 
     edit.py DUMP.bin share|share_leaf|cycle_parent|cycle_root|cycle_self   print the chosen nodes, the pokes and a CPU prediction for sample rays (private output: stays in notes/)
+    edit.py DUMP.bin KIND emit POKES.txt        also write the pokes, one `byte_offset int32_value` per line (the file a future setup3 --poke would read; new file only)
 """
 import os, struct, sys
 import numpy as np
@@ -77,6 +78,8 @@ def walk_ray(d, o, dr, cap=2000):
 if __name__ == '__main__':
     d = open(sys.argv[1], 'rb').read(); kind = sys.argv[2]
     pokes, text = edit(d, kind); e = apply(d, pokes); print(text, '\npokes (offset, value):', pokes)
+    if len(sys.argv) > 4 and sys.argv[3] == 'emit':
+        with open(sys.argv[4], 'x') as f: f.write(''.join('%d %d\n' % pv for pv in pokes))
     root = struct.unpack_from('<Q', d, 0x20)[0]
     boxes = [s[3] for s in gas.slots(d, root)]; lo = np.min([[b[a][0] for a in range(3)] for b in boxes], 0); hi = np.max([[b[a][1] for a in range(3)] for b in boxes], 0)
     print('scene box', lo, hi)

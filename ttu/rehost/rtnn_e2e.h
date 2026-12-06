@@ -190,7 +190,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         if (!dry) CK(cudaMemcpy(res.data(), dres, (size_t)nq * 128, cudaMemcpyDeviceToHost));
         lap(PH_DOWN);
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tstart).count();
-        fprintf(jf, "%s\n  {\"total\": %.6f, \"left_active\": %zu", rep ? "," : "", total, (dry || first) ? (size_t)0 : active.size());
+        fprintf(jf, "%s\n  {\"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
         for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
         fprintf(jf, ", \"bb_aabb\": %.6f, \"bb_mem\": %.6f, \"bb_accel\": %.6f, \"bb_free\": %.6f, \"straddles\": %d", bb[0], bb[1], bb[2], bb[3], straddles);
         fprintf(jf, ", \"rounds\": [%s]}", rounds_js.c_str());
