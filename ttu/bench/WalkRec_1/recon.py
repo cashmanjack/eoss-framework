@@ -99,7 +99,7 @@ def main():
     set_, wf = sys.argv[1], sys.argv[2]; first = int(sys.argv[sys.argv.index('--first') + 1]) if '--first' in sys.argv else None
     T = Tree('/dev/shm/walkrec/gas_%s.bin' % set_)
     z = np.load(wf); W, off, gases = z['words'], z['off'], z['gas']
-    rays = np.fromfile({'uni': '/dev/shm/sessx/pool.rays', 'porto': '/dev/shm/walkrec/porto.rays'}[set_], '<f4').reshape(-1, 8)
+    rays = np.fromfile({'uni': '/dev/shm/sessx/pool.rays'}.get(set_, '/dev/shm/walkrec/%s.rays' % set_), '<f4').reshape(-1, 8)
     nq = len(off) - 1 if first is None else first
     res = []
     for q in range(nq):

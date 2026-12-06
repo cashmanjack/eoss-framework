@@ -16,3 +16,18 @@ An earlier capture started by mistake (its stop and restart left 56 duplicate ra
 
 ## Predictions
 W1 held (85.7 against about 85). W2 held (all differences are extras). W3 held. W4 missed (state not rebuilt). W5 held (dead ends 19 percent).
+
+# Node entry format (follow-up, 2026-12-06, tethys RTX 4090 GPU 1). Predictions: predictions_walkrec.md, "Follow-up" (committed first)
+Stage 0 gates passed for every build; one warp; no fault, no hang; raw notes/tethys/walkrec/s* and notes/tethys/travnode.
+**A. OptiX built trees of growing size** (uniform N points, box radius 0.0134 (1e6/N)^(1/3), +z, 64 queries, one warp, host driven resume with --cands). Share of node entries (F524 reading: address / 128, cursor) that name a node the exact CPU walk enters, and sessions whose remaining visit order the F524 decode (listed leaves + node entries + parent climb from the last entry) rebuilds exactly:
+| N | tree levels (nodes) | node entries | entries in the query's CPU walk | sessions rebuilt exactly (list + climb) | leaf sequence exact |
+|---|---|---|---|---|---|
+| 100 | 2 | 793 | 100 % | 819 of 822 | 60 of 64 |
+| 1,000 | 3 (103) | 1,126 | 67 % | 625 of 1,035 | 57 of 64 |
+| 10,000 | 4 (970) | 1,247 | 27 % | 344 of 1,143 | 56 of 64 |
+| 100,000 | 5 | 1,380 | 12 % | 191 of 1,222 | 52 of 64 |
+| 1,000,000 (13,088 queries) | 6 | 336,061 | 3.4 % | about 9 % | 85.7 % |
+So E1 held only for N = 100 (2 levels): the decode degrades smoothly with the number of levels, E2 held. The listed leaf items equal the next returned leaves in every session at every N.
+**B. The hand built trees of F520 (Trav_sem), rerun here** (n01, n04, depth2, depth3, wide3, sibs8, nested; 32 single rays each, up to 7 nodes and 3 levels, own GAS patch): the F524 decode rebuilds the remaining visit order exactly in 100 % of 1,017 answers with the climb (list alone: 100 % except wide3, 172 of 229). So F524 reproduces on hand built trees on this GPU.
+**C. What I could not find.** On OptiX trees with 3 or more levels many node entries name valid nodes that the point is not in (their parent slot box misses the point by tens of grid units), mostly nodes of the last internal levels, often siblings of the current node (example, N = 1,000: the candidate sits in node 58; the exact walk's pending nodes are 60, 61 and 8; the entries name 58, 59 and 8). Tested and rejected: a constant address shift, lane mixing, the entry being a child block base, entry = node plus its later siblings, other starting points for the climb. Not explained; a hand built tree with the same fan out and OptiX's node layout (children of one node not in slot order, empty slots, the parent slot fields) is the next test.
+**Statement on F524 and F534** (plain): F524 (the returned words read as a short list plus a climb through the stored parent slot) holds on hand built trees of up to 3 levels (here and in F524) and on OptiX built trees of 2 levels; it does not hold on OptiX built trees of 3 or more levels. F534's rule (the climb bit appears exactly when more than three nodes wait) was derived on hand built trees only and has NOT been checked on OptiX trees here: with entries that do not match the pending nodes, the count of waiting nodes cannot be read from these words. Treat both as hand built tree results until the rule behind the larger trees is found.
