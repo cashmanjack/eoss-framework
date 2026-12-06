@@ -75,11 +75,25 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
 
 #include "rtnn_e2e.h"
 
+// Arkade rehost (2026-12-06): the K nearest within r among the stored candidates, one query per thread (heap = the replace the largest rule of Arkade's intersection program; local arrays).
+__global__ void topk_kernel(const float4 *P, const float4 *Q, const unsigned *O, unsigned OW, unsigned cap, unsigned total, int K, float r2, int *oi, float *od)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= total) return;
+    const unsigned *o = O + (size_t)i * OW; const unsigned n = min(o[0], cap); const float4 q = Q[i];
+    float bd[50]; int bi[50]; for (int j = 0; j < K; ++j) { bd[j] = 3.4028235e38f; bi[j] = -1; }
+    for (unsigned k = 0; k < n; ++k) {
+        const unsigned id = o[3 + k]; const float4 p = P[id]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
+        if (!(d2 < r2)) continue;
+        int m = 0; for (int j = 1; j < K; ++j) if (bd[j] > bd[m]) m = j;
+        if (d2 < bd[m]) { bd[m] = d2; bi[m] = (int)id; }
+    }
+    for (int j = 0; j < K; ++j) { oi[(size_t)i * K + j] = bi[j]; od[(size_t)i * K + j] = bd[j]; }
+}
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false, oct = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
-    double sustain_s = 0; int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
+    double sustain_s = 0; int topk_k = 0; const char *topk_out = nullptr; int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
         if (!strcmp(argv[a], "--mode") && a + 1 < argc) mode = argv[++a];
         else if (!strcmp(argv[a], "--pts") && a + 1 < argc) npts = atoi(argv[++a]);
@@ -113,6 +127,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--qpts")) qpts = true;   // the queries are the points themselves (query i = point i), as RTNN searches
         else if (!strcmp(argv[a], "--dump-pts") && a + 1 < argc) pts_file = argv[++a];   // write the points as text (x y z per line) for RTNN
         else if (!strcmp(argv[a], "--serial")) serial = true;   // for a build_rtnn.py --lane0 kernel: one launch of one warp per query, lane 0 of each warp is the only lane that runs
+        else if (!strcmp(argv[a], "--topk") && a + 1 < argc) topk_k = atoi(argv[++a]);   // after ttu_one each launch: a plain CUDA kernel picks the K smallest distances (d2 < r2) per query from the stored ids (Arkade rehost, ark_topk); device buffer; ttu_ms then covers both launches
+        else if (!strcmp(argv[a], "--topk-out") && a + 1 < argc) topk_out = argv[++a];   // per query K ids (int32, -1 empty) then, after all queries, K squared distances (float32, FLT_MAX empty), new file
         else if (!strcmp(argv[a], "--sustain") && a + 1 < argc) sustain_s = atof(argv[++a]);   // after the --repeat launches: the same launch again, back to back, for S seconds (Energy_2: power and clock under load); CLOCK_MONOTONIC window and launch count in the json
         else if (!strcmp(argv[a], "--e2e") && a + 1 < argc) e2e_reps = atoi(argv[++a]);   // whole growing radius kNN search, REPS times in this process (rtnn_e2e.h)
         else if (!strcmp(argv[a], "--e2e-q") && a + 1 < argc) e2e_q = argv[++a];
@@ -302,6 +318,8 @@ int main(int argc, char **argv)
     const size_t TRW = trace ? (size_t)TOTAL * 2048 : 0;   // trace words (8 KB per lane)
     const size_t ONW = compact ? std::max(IMG, (size_t)TOTAL * OW) : IMG;   // out words: a compact record is OW words per lane, more than N when --cap > 88 (stage 0 caught the old IMG size, 2026-12-04)
     unsigned *dout = dalloc_lo32<unsigned>(ONW + TRW), *din; CK(cudaMalloc((void **)&din, IMG * 4));
+    int *dti = nullptr; float *dtd = nullptr; if (topk_k) { if (topk_k < 1 || topk_k > 50 || !compact) { fprintf(stderr, "--topk K (1..50) needs --compact\n"); return 2; } CK(cudaMalloc((void **)&dti, (size_t)TOTAL * topk_k * 4)); CK(cudaMalloc((void **)&dtd, (size_t)TOTAL * topk_k * 4)); }
+    std::vector<float> topk_ms;
     unsigned long long *drecs = nullptr; std::vector<unsigned> fake_prim(TOTAL, 0);
     unsigned *dr = nullptr; if (mode == "inject") { dr = dalloc_lo32<unsigned>((size_t)TOTAL * 256); }   // 2 runs of up to 64 records (2 words each) per lane
     std::vector<unsigned> in(IMG, 0), outv(ONW + TRW, 0x77777777u);
@@ -360,6 +378,7 @@ int main(int argc, char **argv)
         CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0));
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
+        if (topk_k && e == cudaSuccess) { cudaEvent_t t0, t1; CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); CK(cudaEventSynchronize(t1)); float tm; CK(cudaEventElapsedTime(&tm, t0, t1)); topk_ms.push_back(tm); }
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
     }
@@ -370,6 +389,9 @@ int main(int argc, char **argv)
         while (mono() - sus_t0 < sustain_s && e == cudaSuccess) { CK(cudaMemset(dout, 0x77, (ONW + TRW) * 4)); ttu_one<<<blocks, LANES>>>(din, dout); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); ++sus_n; }
         sus_t1 = mono();
     }
+    if (topk_k && e == cudaSuccess && topk_out) { std::vector<int> hi((size_t)TOTAL * topk_k); std::vector<float> hd((size_t)TOTAL * topk_k); CK(cudaMemcpy(hi.data(), dti, hi.size() * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(hd.data(), dtd, hd.size() * 4, cudaMemcpyDeviceToHost));
+        FILE *tf = fopen(topk_out, "wbx"); if (!tf) { fprintf(stderr, "cannot create %s\n", topk_out); return 2; } fwrite(hi.data(), 4, hi.size(), tf); fwrite(hd.data(), 4, hd.size(), tf); fclose(tf); }
+    if (topk_k) { fprintf(jf, ",\n \"topk_k\": %d, \"topk_ms\": [", topk_k); for (size_t k = 0; k < topk_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", topk_ms[k]); fprintf(jf, "]"); }
     if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (ONW + TRW) * 4, cudaMemcpyDeviceToHost));
     fprintf(jf, ",\n \"sustain_t0\": %.6f, \"sustain_t1\": %.6f, \"sustain_launches\": %ld", sus_t0, sus_t1, sus_n);
     fprintf(jf, ",\n \"mhz_before_ttu_first\": %.1f, \"ttu_status\": \"%s\", \"ttu_ms\": [", mhz_ttu, cudaGetErrorString(e));
