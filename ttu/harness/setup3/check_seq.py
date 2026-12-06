@@ -650,12 +650,14 @@ def check(path):
            not any(low12(b) in TTU for b in body[g + 19:ex]) and (meta['stage'] == 0 or len([1 for b in body if low12(b) in TTU]) == 19), '')
     if meta.get('rtnn') and meta.get('knn'):   # K rules (2026-12-04, kNN heap in registers; model/design_knn_rehost.md)
         inr = meta.get('inner'); top_i = meta['loop_top']
-        heap = range(128, 163); other = (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d)
+        kk = int(meta.get('knn_k', 16))   # heap entries (2026-12-06, Jack: from the build's metadata, default 16 = every earlier build). Layout: distances R128.., ids R(128+K).., three masks R(128+2K)..R(130+2K)
+        heap = range(128, 128 + 2 * kk + 3); other = (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d)
+        ok('K0 knn: heap entries K from the metadata (default 16) is 1..61 and the recorded top register is the last mask register R%d' % (130 + 2 * kk), 1 <= kk <= 61 and meta.get('top_reg') == 130 + 2 * kk, (kk, meta.get('top_reg')))
         wr = [i for i, b in enumerate(body[:ex]) if low12(b) not in other and low12(b) not in TTU and ((W(b) >> 16) & 0xff) in heap]
         init = [i for i in wr if i < top_i]; inloop = [i for i in wr if i >= top_i]
         ok('K1 knn: no store inside the inner loop', inr is None or not any(low12(body[i]) == 0x986 for i in range(inr[0], inr[1])), '')
-        ok('K2 knn: the heap and mask registers R128..R162 are written only by 32 initializations before the loop and by @P4 instructions inside the inner loop',
-           len(init) == 32 and all(low12(body[i]) == 0x810 for i in init) and (not inloop or (inr is not None and all(inr[0] <= i < inr[1] and (pred(body[i]) in (((1, 0), (2, 0), (5, 0), (6, 0)) if meta.get('knn4') else ((4, 0),)) or low12(body[i]) == 0x918) for i in inloop))), (len(init), len(inloop)))
+        ok('K2 knn: the heap and mask registers R128..R(130+2K) (K = 16: R162) are written only by 2K initializations (K = 16: 32) before the loop and by @P4 instructions inside the inner loop',
+           len(init) == 2 * kk and all(low12(body[i]) == 0x810 for i in init) and (not inloop or (inr is not None and all(inr[0] <= i < inr[1] and (pred(body[i]) in (((1, 0), (2, 0), (5, 0), (6, 0)) if meta.get('knn4') else ((4, 0),)) or low12(body[i]) == 0x918) for i in inloop))), (len(init), len(inloop)))
         ok('K3 knn: no traversal unit instruction names a heap register',
            not any(((W(b) >> lo) & 0xff) in heap for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), '')
         if meta.get('knn4'):
