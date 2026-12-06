@@ -1,0 +1,8 @@
+# Predictions: Arkade against our rehost, same timer (2026-12-06, triton, GPU 1 RTX 6000 Ada; written before any timing run of this task)
+Workload: F599's: uniform 100,000 points (2D, ark_a1e5.txt), 10,112 queries, K 50, R 0.0170908, no change of inputs or builds. Same span for both programs: CUDA events recorded on the default stream immediately before the first launch and immediately after the last launch of the search (ours: ttu_one then the top 50 kernel with no host synchronization between them; Arkade's: its owlLaunch2D), one synchronization after the end event; points, queries and the output buffer already on the device; warm (a launch first, discarded, then 10 timed); median of the 10 per process, 3 processes, then the median of the 3 process medians.
+Changes made for this (host timing code only, no TTU change): rtnn_host.cu --topk no longer synchronizes between the two kernels inside the span (the top kernel's own time is read after the end event); Arkade's hostCode.cpp (third party, outside git) gets an ARK_REPS loop of event timed launches. Exactness of the lists is not rechecked here (F599: 0 queries differ); the last launch's lists are dumped and compared once more because the code path changed.
+- T1: ours (both kernels) 0.30 to 0.35 ms, a little below F599's 0.347 (the host synchronization between the kernels leaves the span). (65)
+- T2: Arkade 0.80 to 0.83 ms (its second launch before; the median of 10 should agree within 2 percent). (70)
+- T3: ratio ours over Arkade 0.36 to 0.43 (F599: 0.42). (65)
+- T4: the median of 10 within one process varies by under 3 percent (min to max under 6 percent) for both. (60)
+- T5: exact: ours equal to Arkade and to the CPU on all 10,112 queries again. (90)
