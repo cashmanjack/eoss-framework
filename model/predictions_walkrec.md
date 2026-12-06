@@ -21,3 +21,14 @@ Stop rule: any fault, hang or session count above the 80 round limit stops the r
 Sequence: the existing dualgo group (OPEN, FUSE 28, 10 TTUST, TTUGO, 10 TTUST, TTUGO, 6 TTULD, close bit 74 last) with the DUAL bit (72) cleared on the TTUOPEN: a byte edit of a checked build, no new shape.
 - N1: no traversal, an empty answer after about 320 plus 20 per slot cycles (about 900), word 0xE0000011 as in F440 and F443, hit and miss rays both. (70 percent)
 - N2: a hit on the hit ray. (5 percent). N3: a fault. (10 percent). N4: a hang. (5 percent). N5: other wrong result. (10 percent)
+
+# Follow-up (2026-12-06, tethys; Jack's decisions): node entry format (F658), non DUAL run, capture
+## A. Node entry format. Written before any new run.
+Step 1 (OptiX built trees of growing size, same scene recipe as the uniform capture: N uniform points, box radius scaled to keep about the same slots per query, one warp, 64 queries, +z): measures how the share of node entries that the exact CPU walk enters, and the F524 decode, change with the tree size N = 100, 1,000, 10,000, 100,000, 1,000,000.
+- E1: small trees (N up to 1,000, 2 to 3 levels): at least 90 percent of node entries are nodes the CPU walk enters, and the F524 decode (list plus climb) rebuilds the remaining order in at least 90 percent of sessions. (45 percent)
+- E2: the share falls as N grows (an addressing or encoding detail that depends on tree size or node position, not the semantics). (55 percent)
+- E3: if E1 fails at every N, the entries are not pending nodes in the F524 sense even on small trees, and the hand built trees of F520 (Trav_sem, same hardware path) must be rerun to find out why they decoded there. (then step 2)
+Step 2 (only if step 1 does not settle it): rerun 6 of the Trav_sem hand built trees (n04, depth2, depth3, wide3, sibs8, nested) with --cands, single rays with known path, and decode with resume_model.
+Claims to state plainly afterwards: F524 (words read as a short list plus a climb through the stored parent slot) and F534 (climb exactly when more than three nodes wait): hold / hold only on hand built trees / do not hold on OptiX built trees. I expect F534's climb statement to need rewording. (55 percent)
+## B. Non DUAL dualgo run: predictions N1 to N5 above stand.
+## C. Capture: leaf sequence exact share on the rest of uniform stays 85 to 86 percent (80 percent); Porto 1M +x: 60 to 85 percent exact (55 percent), differences only extras (65 percent).
