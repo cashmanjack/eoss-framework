@@ -16,6 +16,8 @@ PORTO_R = 4.290468041290296e-06
 def conf(name):
     if name == 'uni':
         return dict(scene=L.SCENE, rays=S.TOP + '/pool.rays', n=40960)
+    if name.startswith('s'):   # small OptiX trees of N points (node entry format study)
+        N = int(name[1:]); return dict(scene='pts:%s/%s.f32:%r' % (TOP, name, float(np.float32(0.0134 * (1e6 / N) ** (1 / 3)))), rays=TOP + '/%s.rays' % name, n=64)
     return dict(scene='pts:%s/porto.f32:%r' % (TOP, float(np.float32(PORTO_R))), rays=TOP + '/porto.rays', n=65536)
 
 
@@ -30,13 +32,18 @@ def data_porto():
     print('porto points', P.shape, 'queries', Q.shape, flush=True)
 
 
+def data_small(N):
+    os.makedirs(TOP, exist_ok=True); P = np.random.default_rng(11).random((N, 3)).astype('<f4'); P.tofile('%s/s%d.f32' % (TOP, N))
+    a = np.zeros((64, 8), '<f4'); a[:, :3] = P[:64]; a[:, 6] = 1.0; a[:, 7] = 1e-16; a.tofile('%s/s%d.rays' % (TOP, N)); print('small', N, flush=True)
+
+
 def gas(name):
     """stage 0 run with no TTU: dumps OptiX's GAS to a private file (never committed)"""
     c = conf(name); os.makedirs(TOP, exist_ok=True); os.makedirs(RAWTOP + '/' + name, exist_ok=True)
     out = '%s/%s/gas_dump_%s.json' % (RAWTOP, name, C.stamp()); f = '%s/gas_%s.bin' % (TOP, name)
     if os.path.exists(f): sys.exit('exists ' + f)
     C.idle()
-    r = np.fromfile(c['rays'], '<f4').reshape(-1, 8)[:32 * 16]; rf = '%s/gasrays_%s.rays' % (TOP, name); r.tofile(rf)
+    r = np.tile(np.fromfile(c['rays'], '<f4').reshape(-1, 8), (16, 1))[:32 * 16]; rf = '%s/gasrays_%s.rays' % (TOP, name); r.tofile(rf)
     p = subprocess.run([C.VENV, S.WRAP, S.wbin(0), 'file:' + rf, 'zero', out, '--scene', c['scene'], '--aabb', '--warps', '16', '--no-ttu', '--dump-gas', f],
                        capture_output=True, text=True, env=L.env(1.0), timeout=120)
     if p.returncode or 'exit 0' not in p.stdout: sys.exit('STOP gas\n' + p.stdout[-2000:] + p.stderr[-1500:])
@@ -76,6 +83,7 @@ def run(name, start, stop):
 if __name__ == '__main__':
     a = sys.argv[1]
     if a == 'data': data_porto()
+    elif a == 'datasmall': data_small(int(sys.argv[2]))
     elif a == 'gas': gas(sys.argv[2])
     elif a == 'smoke': run(sys.argv[2], 0, 2)
     else: run(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 0, int(sys.argv[4]) if len(sys.argv) > 4 else None)
