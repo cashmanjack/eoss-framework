@@ -5,6 +5,7 @@ Stage gate (stage 0 first), smallest launch first, hit and miss cases (Knn_3 cas
 
     /usr/bin/python3 run.py data | build | gate | first | one NAME | ours NAME:REPS ... | clover [NAME ...]"""
 import importlib.util, json, os, statistics as st, subprocess, sys
+import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); BENCH = os.path.join(HERE, '..')
 sys.path.insert(0, os.path.join(BENCH, 'Energy_2'))
 import sampler  # noqa: E402
@@ -29,6 +30,18 @@ K3.bdir = lambda cap, what: _bdir(cap, what) + ('_r%d' % ROUNDS if what == '_s1'
 EXTRA = {'porto65k': 65536, 'porto131k': 131072, 'porto262k': 262144}   # Porto, first N points as points AND queries (the 1M run is refused by the round budget, F705)
 for _n, _c in EXTRA.items():
     if os.path.exists('%s/pts_%s.csv' % (TOP, _n)): K3.SETS[_n] = dict(n=_c, q=_c, r0=K3.SETS['porto']['r0'], cap=8192)
+if os.path.exists(TOP + '/q_portoq.csv'): K3.SETS['portoq'] = dict(n=1000000, q=999999, r0=K3.SETS['porto']['r0'], cap=8192)   # Porto 1M, queries = points without the one far outlier (F710)
+
+
+def outlier():
+    """Porto 1M, queries = all points but the one whose 16th neighbour is beyond the 15th round radius (CPU: 0.718 against 0.0703)."""
+    from scipy.spatial import cKDTree
+    P = open(TOP + '/pts_porto.csv').readlines(); A = np.array([[float(x) for x in l.split(',')] for l in P], np.float32).astype(np.float64)
+    d16 = cKDTree(A).query(A, k=16, workers=-1)[0][:, -1]; r15 = K3.SETS['porto']['r0'] * 2 ** 14; bad = np.where(d16 > r15)[0]
+    print('queries beyond the 15 round radius %.4g: %d (index %s, 16th neighbour %s)' % (r15, len(bad), bad.tolist(), d16[bad].tolist()))
+    keep = np.ones(len(P), bool); keep[bad] = False
+    if not os.path.exists(TOP + '/pts_portoq.csv'): os.symlink(TOP + '/pts_porto.csv', TOP + '/pts_portoq.csv')
+    with open(TOP + '/q_portoq.csv', 'w') as f: f.writelines(l for l, k in zip(P, keep) if k)
 
 
 def data():
@@ -78,6 +91,7 @@ def clover(names=None):
     E3 = load('e3', os.path.join(BENCH, 'Energy_3', 'run.py'))
     E3.TOP = '/dev/shm/e3'; E3.RAW = RAW + '/clover'
     E3.ROWS = {'uniform': (2, TOP + '/pts_uniform.csv', 262144, 262144, 1000)}
+    E3.ROWS['porto1m'] = (2, TOP + '/pts_porto.csv', 1000000, 1000000, 1000)
     E3.ROWS.update({n: (2, '%s/pts_%s.csv' % (TOP, n), c, c, 1000) for n, c in EXTRA.items()})
     if not os.path.exists(E3.TOP + '/clover_energy'): E3.build()
     for nm in (names or E3.ROWS): E3.row(nm)
@@ -87,4 +101,4 @@ if __name__ == '__main__':
     c = sys.argv[1]
     if c == 'ours': ours({a.split(':')[0]: int(a.split(':')[1]) for a in sys.argv[2:]})
     elif c == 'clover': clover(sys.argv[2:])
-    else: dict(data=data, build=build, gate=gate, first=first)[c]()
+    else: dict(data=data, build=build, gate=gate, first=first, outlier=outlier)[c]()
