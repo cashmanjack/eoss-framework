@@ -54,6 +54,8 @@ def variant_edits(name, body):
             if (int.from_bytes(body[i], 'little') >> 40) & 0xffff == 0xc0: e[i] = _setf(body[i], 15, 12, 0b1111)   # @!PT on the TTUST at 0xC0
     elif name == 'D1':
         for i in ix(0x3d0): e[i] = _setf(body[i], 72, 72, 0)                                             # TTUOPEN without DUAL
+    elif name == 'D2':   # Jack 2026-12-06: the one non DUAL dualgo build, by its exact sha256 only (private json): TTUOPEN without DUAL in the checked --dualgo stage 1 build
+        for i in ix(0x3d0): e[i] = _setf(body[i], 72, 72, 0)
     elif name.startswith('W_'):   # word variation (Jack 2026-11-24): MOV32I of one constant into one source register of one ray store, in the last NOP before the first TTUOPEN
         _, so, k = name.split('_'); off = {'c0': 0xc0, 'd0': 0xd0, '40': 0x40, '50': 0x50}[so]; k = int(k)
         st = [i for i in ix(0x3d1) if (int.from_bytes(body[i], 'little') >> 40) & 0xffff == off]; assert len(st) == 1

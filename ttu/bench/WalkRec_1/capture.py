@@ -9,7 +9,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location('sx', os.path.join(HERE, '..', 'SessExtra_1', 'run.py')); S = importlib.util.module_from_spec(sp); sp.loader.exec_module(S)
 C, L = S.C, S.L
-TOP = '/dev/shm/walkrec'; RAWTOP = os.path.expanduser('~/eoss/notes/tethys/walkrec')
+TOP = '/dev/shm/walkrec'; RAWTOP = os.environ.get('WALKREC_RAW', os.path.expanduser('~/eoss/notes/tethys/walkrec'))
 PORTO_R = 4.290468041290296e-06
 
 
