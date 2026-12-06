@@ -896,7 +896,7 @@ int main(int argc, char **argv)
         printf("decoy: A 0x%llx A2 (own copy) 0x%llx c3_34(2) 0x%x ok %d\n", A, A2, (unsigned)inst2[17], (int)ok2);
         if (!ok2) { fprintf(stderr, "decoy check failed, ttu_one not launched\n"); return 3; }
     }
-    const bool c3_ok = c3_34 == 0x00011000u;   // the store words were computed for this value
+    const bool c3_ok = c3_34 == ((omm_level > 0 || omm_flag) ? 0x00011400u : 0x00011000u);   // the store words were computed for this value (Omm_2, 2026-12-06: a pipeline with allowOpacityMicromaps sends 0x11400 and needs the words made for it; Jack approved)
     unsigned long long off = 0; CK(cudaMemcpy(&off, (void *)(gas + 0x20), 8, cudaMemcpyDeviceToHost));
     const unsigned long long root = (unsigned long long)gas + off;
     const unsigned long long iroot = (unsigned long long)iasbuf + ias_off;
