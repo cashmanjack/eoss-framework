@@ -32,3 +32,10 @@ Setup: hi placement (2 blocks per SM on SMs 64 to 127), random rays soup:100000,
 - H2 (slice or set hot spot: 4 MB contiguous lines serve all requests from few L2 slices): ratio does not follow lines/s but sits below 0.9 at every rate where pgfew has at least 8 G lines/s. 20 percent.
 - pgmany, pgodd, pgfar hi: 0.97 to 1.00 again. 80 percent. pgfew hi unthrottled 0.60 to 0.75 again. 80 percent.
 - 1 block per SM (half the rate, about 30 G/s): ratio at least 0.9. 50 percent.
+
+## Addendum (2026-12-06; DISCLOSURE: c4pg and c4pg2 had both run and I had read their tables before I wrote this; only P3 and P4 below are predictions in the proper sense, made before c4gpc ran)
+c4pg (pgfew dose response, other TPCs): pgfew at full rate 0.68; sleeps follow the duty cycle (5 us 0.676, 10 us 0.689, 20 us 0.693, 40 us 0.851, 80 us 0.925, 150 us 0.963); 1 block per SM 0.699; pgmany, pgodd, pgfar 0.98 at 24 G lines/s. H1 ("pgfew at pgmany's rate gives at least 0.93") is NOT supported: pgfew at 19.8 G/s average is 0.85 and its throttled arms are bursts of full rate.
+c4pg2 (what I saw before writing P3): random line streams over 4, 8, 16, 32 and 64 MB (1 to 32 pages per warp load) all give 0.64 to 0.75 on other TPCs, at 21 to 49 G lines/s. So footprint (the hot 4 MB set), pages per load and the plain line rate do not explain why pgmany, pgodd and pgfar (24 G lines/s) give 0.98. The c4pg2 arms were planned as P1 (footprint) and P2 (rate) tests; I did not write predictions for them first. Both ideas are refuted by the result.
+Next, c4gpc (RT on 8, 16, 24, 32 SMs, SMs 0, 2, ..., 2G-2; stream pgfew and pgmany on SMs 64 to 127), predictions written before it ran:
+- P3: the loss belongs to RT SMs near the stream SMs (a shared GPC or L2 port): G 8 and G 16 give at least 0.93 with pgfew, G 32 0.68 to 0.75. 35 percent.
+- P4: the ratio is flat in G (a chip wide L2 effect, 0.68 to 0.75 at every G). 55 percent.
