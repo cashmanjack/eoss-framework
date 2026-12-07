@@ -40,11 +40,15 @@ def arms(group):
     """list of (name, G, compute spec or None)"""
     if group == 'main': return [c for c in C1.configs('main') if c[2]]
     if group == 'smoke': return [('sib_mem1', Q, 'mem:sib:1')]
-    if group in ('c4smoke', 'c4sweep', 'c4dram', 'c4thr', 'c4pg', 'c4pg2', 'c4gpc'):    # F675: the Conc_4 footprint sweep (fig09) and F229's throttles with the light kernel; random rays only
+    if group in ('c4smoke', 'c4sweep', 'c4dram', 'c4thr', 'c4pg', 'c4pg2', 'c4gpc', 'c4str'):    # F675: the Conc_4 footprint sweep (fig09) and F229's throttles with the light kernel; random rays only
         a = []
         def add(t, pl, lim, d=0):
             nm = '%s_%s%d' % ('hi' if pl == 'high' else pl, t, lim) + ('_d%d' % (d // 1000) if d else '')
             a.append((nm, Q, '%s:%s:%d:%d' % (t, pl, lim, d) if d else '%s:%s:%d' % (t, pl, lim)))
+        if group == 'c4str':   # F679: pgfew's 32,768 lines at a stride of S lines (S = 1 ... 256), other TPCs; pgstr256 should equal pgmany, pgstr1 pgfew
+            for S in (1, 2, 4, 8, 16, 32, 64, 128, 241, 256): add('pgstr%d' % S, 'high', 2)
+            add('pgfew', 'high', 2); add('pgmany', 'high', 2)
+            return a
         if group == 'c4gpc':   # F678 part 3: fewer RT SMs (blocks on SMs 0, 2, ..., 2G-2), the stream on SMs 64 to 127: does the loss belong to some RT SMs only?
             for G in (8, 16, 24, 32):
                 for t in ('pgfew', 'pgmany'): a.append(('G%d_hi_%s2' % (G, t), G, '%s:high:2' % t))
