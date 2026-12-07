@@ -37,6 +37,9 @@ extern "C" __global__ void __intersection__sph()
 #ifdef COUNT
     optixSetPayload_2(optixGetPayload_2() + 1u);
 #endif
+#ifdef STUB   // pc14 (F802): stub intersection program, returns at once and never reports (base cost microbenchmark)
+    return;
+#endif
     const float3 c = params.centers[optixGetPrimitiveIndex()], o = optixGetObjectRayOrigin(), d = optixGetObjectRayDirection();
     const float3 oc = make_float3(o.x - c.x, o.y - c.y, o.z - c.z);
     const float b = oc.x * d.x + oc.y * d.y + oc.z * d.z, cc = oc.x * oc.x + oc.y * oc.y + oc.z * oc.z - params.radius * params.radius, disc = b * b - cc;
