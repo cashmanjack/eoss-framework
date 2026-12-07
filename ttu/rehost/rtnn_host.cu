@@ -102,9 +102,57 @@ __global__ void topk_heap_kernel(const float4 *P, const float4 *Q, const unsigne
         oi[(size_t)i * K + j] = oid; od[(size_t)i * K + j] = d2;
     }
 }
+
+// ---- software walk of OptiX's own tree (2026-12-06, SwHw_1): plain CUDA, no TTU instruction. One thread per query, a per thread stack of node numbers (128 byte units from the GAS start).
+// Node: +0 exponents (bytes 1..3), +4 box origin (3 floats), +0x10 base word (address / 8 of the first leaf record of the node, low 32 bits), +0x1c first internal child (128 byte units, relative),
+// +0x20 twelve 8 byte slots: x lo, x hi, y lo, y hi, z lo, z hi, 0, type (0 internal, bit 7 leaf, low 6 bits = records of the slot). Child box = origin + [lo, hi + 1] x 2^(e - 135).
+// The ray is zero length (tmax 1e-16): a slot is entered when its box holds the query point (tolerance: a few units of the last place, only widens the walk, the distance test below is exact).
+#define SW_STACK 128
+template <bool COUNT>
+__global__ void __launch_bounds__(128) sw_walk(const unsigned char *gas, unsigned root_node, unsigned bias32, const float4 *tab, const float4 *Q, unsigned n, float r2, unsigned cap, unsigned S, unsigned *out, unsigned *cnodes, unsigned *ccands)
+{
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x; if (t >= n) return;
+    const float4 q = Q[t]; unsigned stk[SW_STACK]; int sp = 0; stk[sp++] = root_node;
+    unsigned cnt = 0, nn = 0, nc = 0; unsigned *o = out + (size_t)t * S; bool ovf = false;
+    while (sp) {
+        const uint4 *nd = (const uint4 *)(gas + ((size_t)stk[--sp] << 7)); uint4 h[8];
+#pragma unroll
+        for (int k = 0; k < 8; ++k) h[k] = nd[k];
+        ++nn;
+        const float ux = __int_as_float((int)(((h[0].x >> 8) & 255) - 8) << 23), uy = __int_as_float((int)(((h[0].x >> 16) & 255) - 8) << 23), uz = __int_as_float((int)((h[0].x >> 24) - 8) << 23);
+        const float ox = __uint_as_float(h[0].y), oy = __uint_as_float(h[0].z), oz = __uint_as_float(h[0].w);
+        const float dx = q.x - ox, dy = q.y - oy, dz = q.z - oz;
+        const float tx = 1.5e-7f * (fabsf(q.x) + fabsf(ox)), ty = 1.5e-7f * (fabsf(q.y) + fabsf(oy)), tz = 1.5e-7f * (fabsf(q.z) + fabsf(oz));
+        const unsigned node = (unsigned)(((const unsigned char *)nd - gas) >> 7); const int rel = (int)h[1].w; unsigned k = 0, cum = 0; const unsigned base = h[1].x - bias32;
+#pragma unroll
+        for (int s = 0; s < 12; ++s) {
+            const uint4 hh = h[2 + (s >> 1)]; const unsigned w0 = (s & 1) ? hh.z : hh.x, w1 = (s & 1) ? hh.w : hh.y;
+            if (w1 == 0xffu) continue;   // empty slot (z lo 0xff, z hi 0, byte 6 0, type 0)
+            const unsigned ty_ = w1 >> 24;
+            const bool hit = dx >= (float)(w0 & 255) * ux - tx && dx <= (float)((w0 >> 8 & 255) + 1) * ux + tx && dy >= (float)(w0 >> 16 & 255) * uy - ty && dy <= (float)((w0 >> 24) + 1) * uy + ty
+                          && dz >= (float)(w1 & 255) * uz - tz && dz <= (float)((w1 >> 8 & 255) + 1) * uz + tz;
+            if (ty_ == 0) { if (hit) { if (sp < SW_STACK) stk[sp++] = node + (unsigned)(rel + (int)k); else ovf = true; } ++k; }
+            else {
+                const unsigned c = ty_ & 0x3f;
+                if (hit) {
+                    for (unsigned j = 0; j < c; ++j) {
+                        const float4 p = tab[base + cum + j]; const float ex = p.x - q.x, ey = p.y - q.y, ez = p.z - q.z; const float d2 = fmaf(ez, ez, fmaf(ey, ey, ex * ex));
+                        if (COUNT) ++nc;
+                        if (d2 <= r2) { if (cnt < cap) o[1 + cnt] = __float_as_uint(p.w); ++cnt; }
+                    }
+                }
+                cum += c;
+            }
+        }
+    }
+    o[0] = ovf ? 0xffffffffu : cnt;
+    if (COUNT) { cnodes[t] = nn; ccands[t] = nc; }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
+    int sw_n = 0, sw_block = 128; double sw_sustain = 0, memset_sustain = 0; bool sw_nomemset = false;
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false, oct = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     double sustain_s = 0; int topk_k = 0; const char *topk_out = nullptr; int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
@@ -144,6 +192,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--topk-heap")) g_topk_heap = true;   // with --topk K and --knn-k K: the post kernel reads the heap's ids instead of a candidate list
         else if (!strcmp(argv[a], "--topk") && a + 1 < argc) topk_k = atoi(argv[++a]);   // after ttu_one each launch: a plain CUDA kernel picks the K smallest distances (d2 < r2) per query from the stored ids (Arkade rehost, ark_topk); device buffer; ttu_ms then covers both launches
         else if (!strcmp(argv[a], "--topk-out") && a + 1 < argc) topk_out = argv[++a];   // per query K ids (int32, -1 empty) then, after all queries, K squared distances (float32, FLT_MAX empty), new file
+        else if (!strcmp(argv[a], "--sw") && a + 1 < argc) sw_n = atoi(argv[++a]);   // SwHw_1: software walk of the same tree, this many timed launches (needs --optix-only or no TTU launch wanted)
+        else if (!strcmp(argv[a], "--sw-sustain") && a + 1 < argc) sw_sustain = atof(argv[++a]);
+        else if (!strcmp(argv[a], "--sw-block") && a + 1 < argc) sw_block = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--sw-nomemset")) sw_nomemset = true;   // sustained software loop without the output refill (the kernel overwrites count and ids)
+        else if (!strcmp(argv[a], "--memset-sustain") && a + 1 < argc) memset_sustain = atof(argv[++a]);   // sustained loop of the refill alone (same bytes as ours: queries x (cap + 4) words)
         else if (!strcmp(argv[a], "--sustain") && a + 1 < argc) sustain_s = atof(argv[++a]);   // after the --repeat launches: the same launch again, back to back, for S seconds (Energy_2: power and clock under load); CLOCK_MONOTONIC window and launch count in the json
         else if (!strcmp(argv[a], "--reorder") && a + 1 < argc) { g_reorder = argv[++a]; if (g_reorder != "orig" && g_reorder != "slot" && g_reorder != "dense" && g_reorder != "near" && g_reorder != "rev") { fprintf(stderr, "--reorder orig|slot|dense|near|rev\n"); return 2; } }   // slot order of every GAS after its build (rtnn_reorder.h, F667): slot = same slot order in the BFS layout (control), dense = most points first, near = nearest the data centre first
         else if (!strcmp(argv[a], "--e2e") && a + 1 < argc) e2e_reps = atoi(argv[++a]);   // whole growing radius kNN search, REPS times in this process (rtnn_e2e.h)
@@ -330,6 +383,43 @@ int main(int argc, char **argv)
     fprintf(jf, " \"optix_ms\": [");
     for (size_t k = 0; k < optix_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", optix_ms[k]);
     fprintf(jf, "], \"optix_neighbours\": %zu, \"optix_candidates\": %zu", onb_total, ocand_total);
+    if (sw_n > 0) {   // software walk of OptiX's own tree in this process (SwHw_1): table of the points by record, launches timed with events, checked against OptiX's lists, node and candidate counts in a separate launch
+        std::vector<unsigned> recs((size_t)npts * 2); CK(cudaMemcpy(recs.data(), (void *)(gas + rec_off), recs.size() * 4, cudaMemcpyDeviceToHost));
+        std::vector<float4> T(npts); for (int j = 0; j < npts; ++j) { const unsigned pr = recs[2 * (size_t)j]; if (pr >= (unsigned)npts) { fprintf(stderr, "sw: record %d names primitive %u\n", j, pr); return 2; } T[j] = make_float4(P[pr].x, P[pr].y, P[pr].z, bitsf(pr)); }
+        float4 *dT; CK(cudaMalloc((void **)&dT, T.size() * 16)); CK(cudaMemcpy(dT, T.data(), T.size() * 16, cudaMemcpyHostToDevice));
+        unsigned *dsw, *dcn, *dcc; const size_t msz = (size_t)TOTAL * (cap + 4) * 4; CK(cudaMalloc((void **)&dsw, std::max(msz, (size_t)TOTAL * S * 4))); CK(cudaMalloc((void **)&dcn, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&dcc, (size_t)TOTAL * 4));
+        const unsigned bias32 = (unsigned)(((unsigned long long)gas + rec_off) >> 3), rootn = (unsigned)((root - (unsigned long long)gas) >> 7); const unsigned grid = (TOTAL + sw_block - 1) / sw_block;
+        cudaEvent_t s0, s1; CK(cudaEventCreate(&s0)); CK(cudaEventCreate(&s1)); std::vector<float> sw_ms;
+        auto launch = [&]() { sw_walk<false><<<grid, sw_block>>>((const unsigned char *)gas, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, nullptr, nullptr); };
+        for (int k = 0; k < sw_n; ++k) { CK(cudaMemset(dsw, 0, (size_t)TOTAL * S * 4)); CK(cudaDeviceSynchronize()); CK(cudaEventRecord(s0)); launch(); CK(cudaEventRecord(s1)); CK(cudaEventSynchronize(s1)); CK(cudaGetLastError()); float ms; CK(cudaEventElapsedTime(&ms, s0, s1)); sw_ms.push_back(ms); }
+        std::vector<unsigned> swo((size_t)TOTAL * S); CK(cudaMemcpy(swo.data(), dsw, swo.size() * 4, cudaMemcpyDeviceToHost));
+        size_t sw_bad = 0, sw_ovf = 0, sw_capped = 0; long long sw_first = -1;
+        for (unsigned i = 0; i < TOTAL; ++i) {
+            const unsigned *a = &swo[(size_t)i * S], *b = &onbr[(size_t)i * S]; bool ok = a[0] == b[0];
+            if (a[0] == 0xffffffffu) { ++sw_ovf; ok = false; }
+            else if (b[0] > cap) ++sw_capped;
+            else if (ok) { std::vector<unsigned> x(a + 1, a + 1 + a[0]), y(b + 1, b + 1 + b[0]); std::sort(x.begin(), x.end()); std::sort(y.begin(), y.end()); ok = x == y; }
+            if (!ok) { ++sw_bad; if (sw_first < 0) sw_first = i; }
+        }
+        sw_walk<true><<<grid, sw_block>>>((const unsigned char *)gas, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, dcn, dcc); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+        std::vector<unsigned> hn(TOTAL), hc(TOTAL); CK(cudaMemcpy(hn.data(), dcn, TOTAL * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(hc.data(), dcc, TOTAL * 4, cudaMemcpyDeviceToHost));
+        double sn = 0, sc = 0; for (unsigned i = 0; i < TOTAL; ++i) { sn += hn[i]; sc += hc[i]; }
+        double sus_t0 = 0, sus_t1 = 0; long sus_n = 0;
+        if (sw_sustain > 0) {
+            auto mono = []() { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; };
+            sus_t0 = mono(); while (mono() - sus_t0 < sw_sustain) { if (!sw_nomemset) CK(cudaMemset(dsw, 0, msz)); launch(); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); ++sus_n; } sus_t1 = mono();
+        }
+        double ms_t0 = 0, ms_t1 = 0; long ms_n = 0;
+        if (memset_sustain > 0) {
+            auto mono = []() { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; };
+            ms_t0 = mono(); while (mono() - ms_t0 < memset_sustain) { CK(cudaMemset(dsw, 0, msz)); CK(cudaDeviceSynchronize()); ++ms_n; } ms_t1 = mono();
+        }
+        fprintf(jf, ",\n \"sw_block\": %d, \"sw_ms\": [", sw_block); for (size_t k = 0; k < sw_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", sw_ms[k]); fprintf(jf, "]");
+        fprintf(jf, ", \"sw_bad_vs_optix\": %zu, \"sw_overflow\": %zu, \"sw_capped_queries\": %zu, \"sw_first_bad\": %lld, \"sw_nodes_per_query\": %.4f, \"sw_candidates_per_query\": %.4f", sw_bad, sw_ovf, sw_capped, sw_first, sn / TOTAL, sc / TOTAL);
+        fprintf(jf, ", \"sw_sustain_t0\": %.6f, \"sw_sustain_t1\": %.6f, \"sw_sustain_launches\": %ld, \"memset_t0\": %.6f, \"memset_t1\": %.6f, \"memset_launches\": %ld, \"memset_bytes\": %zu", sus_t0, sus_t1, sus_n, ms_t0, ms_t1, ms_n, msz);
+        printf("sw: bad vs OptiX %zu (overflow %zu, capped %zu), nodes/query %.2f candidates/query %.2f, last launch %.4f ms\n", sw_bad, sw_ovf, sw_capped, sn / TOTAL, sc / TOTAL, sw_ms.back());
+        if (sw_bad) { fprintf(stderr, "software walk differs from OptiX (first bad query %lld)\n", sw_first); }
+    }
     if (optix_only || (no_ttu)) { fprintf(jf, "\n}\n"); fclose(jf); printf("optix only: neighbours %zu candidates %zu\n", onb_total, ocand_total); return 0; }
     // ---- register image ----
     const size_t IMG = (size_t)TOTAL * N;
