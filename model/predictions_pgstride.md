@@ -1,0 +1,10 @@
+# Predictions: pgfew stride sweep and L2 slice counters (2026-12-06, tethys, RTX 4090 GPU 1; written before the setup3 change and any run)
+Question (F678): why do streams of contiguous lines (pgfew, l2fp 4 to 64 MB) cost random rays on other TPCs 0.64 to 0.75 while pgmany (stride 256 lines), pgodd (241) and pgfar (4,096) cost nothing?
+Plan: new stream type pgstr<S> in setup3.cu (the pgfew line hash over 32,768 lines, line i at i x S lines, S = 1, 2, 4, 8, 16, 32, 64, 128, 241, 256; same load shape, ld.global.cg, 1 GB buffer). Arms on other TPCs (2 blocks per SM), random rays soup:100000, light kernel 32 SMs, 3 repetitions, clock matched; stage 0 gate first; stream rate recorded.
+Second part: ncu on a PLAIN CUDA kernel (no TTU) with the same addressing, one run per stride, L2 slice and bank counters (lts__t_sectors, per slice if the metric exists, lts__t_sector_hit_rate, lts__t_requests, dram__sectors) to see how the lines spread over slices.
+- S1: the RT ratio is not monotone in the stride: it is about 0.68 for S 1 to 16 and about 0.98 for S of 64 or more (a step, not a slope). 40 percent. Alternative: smooth rise with stride (25 percent). Alternative: odd and power of two strides differ (15 percent). Other (20 percent).
+- S2: stream line rate falls with stride (translation: more pages per warp load): 48 G/s at S 1, 24 to 28 G/s at S 256. 70 percent.
+- S3: ncu: the number of L2 slices (or slice groups) that receive the stream's sectors falls with the stride (S 256 uses at most half of the slices of S 1). 45 percent. If instead all strides spread evenly over slices, the slice story is dead (35 percent). ncu has no per slice metric on this chip: 20 percent.
+- S4: L2 hit rate of the plain stream is above 0.95 for every stride (the 32,768 lines fit in L2). 75 percent.
+- S5: pgodd (241) behaves like 256 (ratio at least 0.95). 70 percent.
+- Rule: "address mapping explains it" only if the ratio change with stride lines up with a change of the slice spread of the same stride in ncu. Otherwise I say what was ruled out.
