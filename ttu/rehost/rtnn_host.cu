@@ -108,14 +108,24 @@ __global__ void topk_heap_kernel(const float4 *P, const float4 *Q, const unsigne
 // +0x20 twelve 8 byte slots: x lo, x hi, y lo, y hi, z lo, z hi, 0, type (0 internal, bit 7 leaf, low 6 bits = records of the slot). Child box = origin + [lo, hi + 1] x 2^(e - 135).
 // The ray is zero length (tmax 1e-16): a slot is entered when its box holds the query point (tolerance: a few units of the last place, only widens the walk, the distance test below is exact).
 #define SW_STACK 128
-template <bool COUNT>
+// SwScale_1 variants (VAR bit 2 with bit 0: 8 shared entries instead of 24; bit 3: byte SIMD box test, the query's grid coordinates per axis are made once per node and compared with the packed slot bytes by __vcmpleu4 / __vcmpgeu4; bit 0: the first SW_SS stack entries of a thread in shared memory, the rest in local memory; bit 1: prefetch the four sectors of a node into L1 when it is pushed (every pushed node is visited: radius search never stops early)).
+#define SW_SS 24
+template <bool COUNT, int VAR>
 __global__ void __launch_bounds__(128) sw_walk(const unsigned char *gas, unsigned root_node, unsigned bias32, const float4 *tab, const float4 *Q, unsigned n, float r2, unsigned cap, unsigned S, unsigned *out, unsigned *cnodes, unsigned *ccands)
 {
     const unsigned t = blockIdx.x * blockDim.x + threadIdx.x; if (t >= n) return;
-    const float4 q = Q[t]; unsigned stk[SW_STACK]; int sp = 0; stk[sp++] = root_node;
+    const float4 q = Q[t]; unsigned stk[SW_STACK]; int sp = 0;
+    constexpr int SSN = (VAR & 1) ? ((VAR & 4) ? 8 : SW_SS) : 0; __shared__ unsigned sm[(VAR & 1) ? SSN * 128 : 1];
     unsigned cnt = 0, nn = 0, nc = 0; unsigned *o = out + (size_t)t * S; bool ovf = false;
+    auto push = [&](unsigned v) {
+        if (sp < SSN) sm[sp * 128 + threadIdx.x] = v; else if (sp - SSN < SW_STACK) stk[sp - SSN] = v; else { ovf = true; return; }
+        ++sp;
+        if (VAR & 2) { const unsigned char *a = gas + ((size_t)v << 7); asm volatile("prefetch.global.L1 [%0];" ::"l"(a)); asm volatile("prefetch.global.L1 [%0];" ::"l"(a + 32)); asm volatile("prefetch.global.L1 [%0];" ::"l"(a + 64)); asm volatile("prefetch.global.L1 [%0];" ::"l"(a + 96)); }
+    };
+    push(root_node);
     while (sp) {
-        const uint4 *nd = (const uint4 *)(gas + ((size_t)stk[--sp] << 7)); uint4 h[8];
+        --sp; const unsigned cur = sp < SSN ? sm[sp * 128 + threadIdx.x] : stk[sp - SSN];
+        const uint4 *nd = (const uint4 *)(gas + ((size_t)cur << 7)); uint4 h[8];
 #pragma unroll
         for (int k = 0; k < 8; ++k) h[k] = nd[k];
         ++nn;
@@ -124,14 +134,25 @@ __global__ void __launch_bounds__(128) sw_walk(const unsigned char *gas, unsigne
         const float dx = q.x - ox, dy = q.y - oy, dz = q.z - oz;
         const float tx = 1.5e-7f * (fabsf(q.x) + fabsf(ox)), ty = 1.5e-7f * (fabsf(q.y) + fabsf(oy)), tz = 1.5e-7f * (fabsf(q.z) + fabsf(oz));
         const unsigned node = (unsigned)(((const unsigned char *)nd - gas) >> 7); const int rel = (int)h[1].w; unsigned k = 0, cum = 0; const unsigned base = h[1].x - bias32;
+        unsigned Tlo = 0, Thi = 0, Tzl = 0, Tzh = 0;
+        if (VAR & 8) {
+            const float ix = __int_as_float((int)(262 - (int)((h[0].x >> 8) & 255)) << 23), iy = __int_as_float((int)(262 - (int)((h[0].x >> 16) & 255)) << 23), iz = __int_as_float((int)(262 - (int)(h[0].x >> 24)) << 23);
+            const float Ax = fmaf(dx, ix, tx * ix), Ay = fmaf(dy, iy, ty * iy), Az = fmaf(dz, iz, tz * iz), Bx = fmaf(dx, ix, -(tx * ix)), By = fmaf(dy, iy, -(ty * iy)), Bz = fmaf(dz, iz, -(tz * iz));
+            if (Ax < 0.f || Ay < 0.f || Az < 0.f || Bx > 256.f || By > 256.f || Bz > 256.f) continue;   // no slot box of this node holds the point
+            const unsigned fx = (unsigned)fminf(floorf(Ax), 255.f), fy = (unsigned)fminf(floorf(Ay), 255.f), fz = (unsigned)fminf(floorf(Az), 255.f);
+            const unsigned cx = (unsigned)fmaxf(ceilf(Bx) - 1.f, 0.f), cy = (unsigned)fmaxf(ceilf(By) - 1.f, 0.f), cz = (unsigned)fmaxf(ceilf(Bz) - 1.f, 0.f);
+            Tlo = fx | (fy << 16); Thi = (cx << 8) | (cy << 24); Tzl = fz; Tzh = cz << 8;
+        }
 #pragma unroll
         for (int s = 0; s < 12; ++s) {
             const uint4 hh = h[2 + (s >> 1)]; const unsigned w0 = (s & 1) ? hh.z : hh.x, w1 = (s & 1) ? hh.w : hh.y;
             if (w1 == 0xffu) continue;   // empty slot (z lo 0xff, z hi 0, byte 6 0, type 0)
             const unsigned ty_ = w1 >> 24;
-            const bool hit = dx >= (float)(w0 & 255) * ux - tx && dx <= (float)((w0 >> 8 & 255) + 1) * ux + tx && dy >= (float)(w0 >> 16 & 255) * uy - ty && dy <= (float)((w0 >> 24) + 1) * uy + ty
+            bool hit;
+            if (VAR & 8) hit = (((__vcmpleu4(w0 & 0x00ff00ffu, Tlo) & 0x00ff00ffu) | (__vcmpgeu4(w0 & 0xff00ff00u, Thi) & 0xff00ff00u)) == 0xffffffffu) && (((__vcmpleu4(w1 & 0xffu, Tzl) & 0xffu) | (__vcmpgeu4(w1 & 0xff00u, Tzh) & 0xff00u)) == 0xffffu);
+            else hit = dx >= (float)(w0 & 255) * ux - tx && dx <= (float)((w0 >> 8 & 255) + 1) * ux + tx && dy >= (float)(w0 >> 16 & 255) * uy - ty && dy <= (float)((w0 >> 24) + 1) * uy + ty
                           && dz >= (float)(w1 & 255) * uz - tz && dz <= (float)((w1 >> 8 & 255) + 1) * uz + tz;
-            if (ty_ == 0) { if (hit) { if (sp < SW_STACK) stk[sp++] = node + (unsigned)(rel + (int)k); else ovf = true; } ++k; }
+            if (ty_ == 0) { if (hit) push(node + (unsigned)(rel + (int)k)); ++k; }
             else {
                 const unsigned c = ty_ & 0x3f;
                 if (hit) {
@@ -149,10 +170,56 @@ __global__ void __launch_bounds__(128) sw_walk(const unsigned char *gas, unsigne
     if (COUNT) { cnodes[t] = nn; ccands[t] = nc; }
 }
 
+// SwScale_1 cooperative variant: 16 lanes per query. Lane s (s < 12) tests slot s of the node (the unit tests the 12 child boxes at once); ballots give the internal hits (pushed in slot order on a per group stack in shared memory) and the leaf slots whose records the 16 lanes then test together.
+#define CO_STACK 96
+__global__ void __launch_bounds__(128) sw_coop(const unsigned char *gas, unsigned root_node, unsigned bias32, const float4 *tab, const float4 *Q, unsigned n, float r2, unsigned cap, unsigned S, unsigned *out)
+{
+    __shared__ unsigned sst[8][CO_STACK];
+    const unsigned lane = threadIdx.x & 31, lid = lane & 15, half = lane & 16, grp = threadIdx.x >> 4, gm = 0xffffu << half, lt = (1u << lid) - 1;
+    const unsigned qi = (blockIdx.x * blockDim.x + threadIdx.x) >> 4; if (qi >= n) return;
+    const float4 q = Q[qi]; unsigned *o = out + (size_t)qi * S; unsigned *st = sst[grp];
+    int sp = 1; if (lid == 0) st[0] = root_node; __syncwarp(gm);
+    unsigned cnt = 0; bool ovf = false;
+    while (sp) {
+        --sp; const unsigned node = st[sp]; __syncwarp(gm);
+        const unsigned char *nb = gas + ((size_t)node << 7); const uint4 h0 = *(const uint4 *)nb, h1 = *(const uint4 *)(nb + 16);
+        const uint2 sl = lid < 12 ? *(const uint2 *)(nb + 32 + 8 * lid) : make_uint2(0u, 0xffu);
+        const float ux = __int_as_float((int)(((h0.x >> 8) & 255) - 8) << 23), uy = __int_as_float((int)(((h0.x >> 16) & 255) - 8) << 23), uz = __int_as_float((int)((h0.x >> 24) - 8) << 23);
+        const float ox = __uint_as_float(h0.y), oy = __uint_as_float(h0.z), oz = __uint_as_float(h0.w);
+        const float dx = q.x - ox, dy = q.y - oy, dz = q.z - oz;
+        const float tx = 1.5e-7f * (fabsf(q.x) + fabsf(ox)), ty = 1.5e-7f * (fabsf(q.y) + fabsf(oy)), tz = 1.5e-7f * (fabsf(q.z) + fabsf(oz));
+        const unsigned w0 = sl.x, w1 = sl.y, ty_ = w1 >> 24; const bool ne = w1 != 0xffu;
+        const bool hit = ne && dx >= (float)(w0 & 255) * ux - tx && dx <= (float)((w0 >> 8 & 255) + 1) * ux + tx && dy >= (float)(w0 >> 16 & 255) * uy - ty && dy <= (float)((w0 >> 24) + 1) * uy + ty
+                      && dz >= (float)(w1 & 255) * uz - tz && dz <= (float)((w1 >> 8 & 255) + 1) * uz + tz;
+        const unsigned im = (__ballot_sync(gm, ne && ty_ == 0) >> half) & 0xffffu;
+        const unsigned c = (ne && ty_ != 0) ? (ty_ & 0x3f) : 0; unsigned inc = c;
+#pragma unroll
+        for (int d = 1; d < 16; d <<= 1) { const unsigned t = __shfl_up_sync(gm, inc, d, 16); if (lid >= d) inc += t; }
+        const unsigned cum = inc - c;
+        const bool pm1 = hit && ty_ == 0; const unsigned pm = (__ballot_sync(gm, pm1) >> half) & 0xffffu; const unsigned np = __popc(pm);
+        if (sp + (int)np > CO_STACK) ovf = true; else if (pm1) st[sp + __popc(pm & lt)] = node + (unsigned)((int)h1.w + (int)__popc(im & lt));
+        unsigned lm = (__ballot_sync(gm, hit && ty_ != 0) >> half) & 0xffffu; const unsigned base = h1.x - bias32;
+        while (lm) {
+            const unsigned s = __ffs(lm) - 1; lm &= lm - 1;
+            const unsigned cs = __shfl_sync(gm, c, s, 16), cu = __shfl_sync(gm, cum, s, 16);
+            for (unsigned j0 = 0; j0 < cs; j0 += 16) {
+                const unsigned j = j0 + lid; bool ok = false; float4 p = make_float4(0.f, 0.f, 0.f, 0.f);
+                if (j < cs) { p = tab[base + cu + j]; const float ex = p.x - q.x, ey = p.y - q.y, ez = p.z - q.z; ok = fmaf(ez, ez, fmaf(ey, ey, ex * ex)) <= r2; }
+                const unsigned bm = (__ballot_sync(gm, ok) >> half) & 0xffffu;
+                if (ok) { const unsigned pos = cnt + __popc(bm & lt); if (pos < cap) o[1 + pos] = __float_as_uint(p.w); }
+                cnt += __popc(bm);
+            }
+        }
+        if (!(sp + (int)np > CO_STACK)) sp += np;
+        __syncwarp(gm);
+    }
+    if (lid == 0) o[0] = ovf ? 0xffffffffu : cnt;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: rtnn_host PTX WORDS OUT.json [options]\n"); return 2; }
-    int sw_n = 0, sw_block = 128; double sw_sustain = 0, memset_sustain = 0; bool sw_nomemset = false;
+    int sw_n = 0, sw_block = 128, sw_var = 0; double sw_sustain = 0, memset_sustain = 0; bool sw_nomemset = false;
     std::string mode = "real"; int npts = 4096, warps = 1, blocks = 1, repeat = 1, orep = 0; unsigned seed = 7; float r = 0.08f; bool optix_only = false, stats_only = false, no_ttu = false, trace = false, serial = false; const char *gas_file = nullptr; int inject_rounds = 1; unsigned cap = 64; int nsample = 0; bool prelaunch = false; int prewarm_ms = 0; float test_r2 = 0.f; const char *dump_lists = nullptr; bool knn_tree = false, dir_x = false; const char *knn_kind = nullptr, *dump_heap = nullptr; bool qpts = false, recpts = false, compact = false, nocpu = false, quad = false, oct = false; const char *load_pts = nullptr, *load_q = nullptr; const char *pts_file = nullptr;
     double sustain_s = 0; int topk_k = 0; const char *topk_out = nullptr; int e2e_reps = 0; const char *e2e_q = nullptr, *e2e_lists = nullptr; bool e2e_dry = false, e2e_first = false, e2e_build_only = false;
     for (int a = 4; a < argc; ++a) {
@@ -194,6 +261,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--topk-out") && a + 1 < argc) topk_out = argv[++a];   // per query K ids (int32, -1 empty) then, after all queries, K squared distances (float32, FLT_MAX empty), new file
         else if (!strcmp(argv[a], "--sw") && a + 1 < argc) sw_n = atoi(argv[++a]);   // SwHw_1: software walk of the same tree, this many timed launches (needs --optix-only or no TTU launch wanted)
         else if (!strcmp(argv[a], "--sw-sustain") && a + 1 < argc) sw_sustain = atof(argv[++a]);
+        else if (!strcmp(argv[a], "--sw-variant") && a + 1 < argc) sw_var = atoi(argv[++a]);   // SwScale_1: 0 base, 1 shared memory stack head, 2 prefetch on push, 3 both, 100 16 lanes per query (cooperative), 8 byte SIMD box test, bit 2 with bit 0 8 shared entries
         else if (!strcmp(argv[a], "--sw-block") && a + 1 < argc) sw_block = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--sw-nomemset")) sw_nomemset = true;   // sustained software loop without the output refill (the kernel overwrites count and ids)
         else if (!strcmp(argv[a], "--memset-sustain") && a + 1 < argc) memset_sustain = atof(argv[++a]);   // sustained loop of the refill alone (same bytes as ours: queries x (cap + 4) words)
@@ -390,7 +458,15 @@ int main(int argc, char **argv)
         unsigned *dsw, *dcn, *dcc; const size_t msz = (size_t)TOTAL * (cap + 4) * 4; CK(cudaMalloc((void **)&dsw, std::max(msz, (size_t)TOTAL * S * 4))); CK(cudaMalloc((void **)&dcn, (size_t)TOTAL * 4)); CK(cudaMalloc((void **)&dcc, (size_t)TOTAL * 4));
         const unsigned bias32 = (unsigned)(((unsigned long long)gas + rec_off) >> 3), rootn = (unsigned)((root - (unsigned long long)gas) >> 7); const unsigned grid = (TOTAL + sw_block - 1) / sw_block;
         cudaEvent_t s0, s1; CK(cudaEventCreate(&s0)); CK(cudaEventCreate(&s1)); std::vector<float> sw_ms;
-        auto launch = [&]() { sw_walk<false><<<grid, sw_block>>>((const unsigned char *)gas, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, nullptr, nullptr); };
+        if (!(sw_var == 0 || sw_var == 1 || sw_var == 2 || sw_var == 3 || sw_var == 5 || sw_var == 8 || sw_var == 9 || sw_var == 10 || sw_var == 11 || sw_var == 13 || sw_var == 15 || (sw_var == 100 && sw_block == 128))) { fprintf(stderr, "--sw-variant: bit sums of 1 (shared stack 24), 5 (shared stack 8), 2 (prefetch), 8 (SIMD box test) or 100 (16 lanes per query, block 128)\n"); return 2; }
+        const unsigned cgrid = (unsigned)(((size_t)TOTAL * 16 + 127) / 128);
+        auto launch = [&]() {
+            const unsigned char *g_ = (const unsigned char *)gas;
+            switch (sw_var) {
+#define SWC(V) case V: sw_walk<false, V><<<grid, sw_block>>>(g_, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, nullptr, nullptr); break;
+              SWC(0) SWC(1) SWC(2) SWC(3) SWC(5) SWC(8) SWC(9) SWC(10) SWC(11) SWC(13) SWC(15)
+default: sw_coop<<<cgrid, 128>>>(g_, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw); }
+        };
         for (int k = 0; k < sw_n; ++k) { CK(cudaMemset(dsw, 0, (size_t)TOTAL * S * 4)); CK(cudaDeviceSynchronize()); CK(cudaEventRecord(s0)); launch(); CK(cudaEventRecord(s1)); CK(cudaEventSynchronize(s1)); CK(cudaGetLastError()); float ms; CK(cudaEventElapsedTime(&ms, s0, s1)); sw_ms.push_back(ms); }
         std::vector<unsigned> swo((size_t)TOTAL * S); CK(cudaMemcpy(swo.data(), dsw, swo.size() * 4, cudaMemcpyDeviceToHost));
         size_t sw_bad = 0, sw_ovf = 0, sw_capped = 0; long long sw_first = -1;
@@ -401,7 +477,7 @@ int main(int argc, char **argv)
             else if (ok) { std::vector<unsigned> x(a + 1, a + 1 + a[0]), y(b + 1, b + 1 + b[0]); std::sort(x.begin(), x.end()); std::sort(y.begin(), y.end()); ok = x == y; }
             if (!ok) { ++sw_bad; if (sw_first < 0) sw_first = i; }
         }
-        sw_walk<true><<<grid, sw_block>>>((const unsigned char *)gas, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, dcn, dcc); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+        if (sw_var == 100) { CK(cudaMemset(dcn, 0, TOTAL * 4)); CK(cudaMemset(dcc, 0, TOTAL * 4)); } else { CK(cudaMemset(dsw, 0, msz)); sw_walk<true, 0><<<grid, sw_block>>>((const unsigned char *)gas, rootn, bias32, dT, dQ, TOTAL, r2, cap, (unsigned)S, dsw, dcn, dcc); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
         std::vector<unsigned> hn(TOTAL), hc(TOTAL); CK(cudaMemcpy(hn.data(), dcn, TOTAL * 4, cudaMemcpyDeviceToHost)); CK(cudaMemcpy(hc.data(), dcc, TOTAL * 4, cudaMemcpyDeviceToHost));
         double sn = 0, sc = 0; for (unsigned i = 0; i < TOTAL; ++i) { sn += hn[i]; sc += hc[i]; }
         double sus_t0 = 0, sus_t1 = 0; long sus_n = 0;
@@ -414,7 +490,7 @@ int main(int argc, char **argv)
             auto mono = []() { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; };
             ms_t0 = mono(); while (mono() - ms_t0 < memset_sustain) { CK(cudaMemset(dsw, 0, msz)); CK(cudaDeviceSynchronize()); ++ms_n; } ms_t1 = mono();
         }
-        fprintf(jf, ",\n \"sw_block\": %d, \"sw_ms\": [", sw_block); for (size_t k = 0; k < sw_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", sw_ms[k]); fprintf(jf, "]");
+        fprintf(jf, ",\n \"sw_block\": %d, \"sw_variant\": %d, \"sw_ms\": [", sw_block, sw_var); for (size_t k = 0; k < sw_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", sw_ms[k]); fprintf(jf, "]");
         fprintf(jf, ", \"sw_bad_vs_optix\": %zu, \"sw_overflow\": %zu, \"sw_capped_queries\": %zu, \"sw_first_bad\": %lld, \"sw_nodes_per_query\": %.4f, \"sw_candidates_per_query\": %.4f", sw_bad, sw_ovf, sw_capped, sw_first, sn / TOTAL, sc / TOTAL);
         fprintf(jf, ", \"sw_sustain_t0\": %.6f, \"sw_sustain_t1\": %.6f, \"sw_sustain_launches\": %ld, \"memset_t0\": %.6f, \"memset_t1\": %.6f, \"memset_launches\": %ld, \"memset_bytes\": %zu", sus_t0, sus_t1, sus_n, ms_t0, ms_t1, ms_n, msz);
         printf("sw: bad vs OptiX %zu (overflow %zu, capped %zu), nodes/query %.2f candidates/query %.2f, last launch %.4f ms\n", sw_bad, sw_ovf, sw_capped, sn / TOTAL, sc / TOTAL, sw_ms.back());
