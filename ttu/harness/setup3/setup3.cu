@@ -483,7 +483,7 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false, poke_leaf = false, poke_window = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -520,6 +520,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--smem") && a + 1 < argc) smem = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--carve") && a + 1 < argc) tcarve = atoi(argv[++a]);   // TPC sharing study: preferred shared memory carveout (percent) of ttu_one
         else if (!strcmp(argv[a], "--optix-repeat") && a + 1 < argc) optix_repeat = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--optix-energy") && a + 1 < argc) optix_energy_s = atof(argv[++a]);   // F726: after the timed OptiX launches, repeat the OptiX launch back to back for S seconds (sync every 20), NVML total energy before and after (stdout line OXENERGY)
         else if (!strcmp(argv[a], "--optix-clk")) oclk = 1;   // HG_1 (hg1_dev.cu PTX): the timed OptiX launches (--optix-repeat) run with params.oclk = 1 (no instance node read) and the raygen probes ta, tb, tc, td of every launch index go to the JSON ("optix_clk"); --flush MB flushes L2 before each
         else if (!strcmp(argv[a], "--optix-nrep") && a + 1 < argc) onrep = atoi(argv[++a]);   // HG_1b (hg1b_dev.cu PTX): traces per raygen (1..3)
         else if (!strcmp(argv[a], "--optix-rot")) orot = 1;   // HG_1b: trace k uses the ray of launch index (i + k) mod n
@@ -884,6 +885,23 @@ int main(int argc, char **argv)
             if (oclk) { std::vector<unsigned long long> c(8 * (size_t)NR); CK(cudaMemcpy(c.data(), prm.clk, c.size() * 8, cudaMemcpyDeviceToHost)); oclk_runs.push_back(c); }
         }
         if (oclk) { prm.oclk = 0; CK(cudaMemcpy((void *)dprm, &prm, sizeof prm, cudaMemcpyHostToDevice)); }
+        if (optix_energy_s > 0) {   // F726: OptiX launches back to back, same method as the energy loop of our kernel (no fill, no flush unless --optix-clear)
+            char bus[32]; CK(cudaDeviceGetPCIBusId(bus, sizeof bus, 0));
+            nvmlDevice_t nd; unsigned long long e0 = 0, e1 = 0; unsigned smc1 = 0, mc1 = 0, pw = 0;
+            if (nvmlInit_v2() != NVML_SUCCESS || nvmlDeviceGetHandleByPciBusId_v2(bus, &nd) != NVML_SUCCESS) { fprintf(stderr, "NVML init failed\n"); return 3; }
+            CK(cudaDeviceSynchronize());
+            if (nvmlDeviceGetTotalEnergyConsumption(nd, &e0) != NVML_SUCCESS) { fprintf(stderr, "NVML energy counter unavailable\n"); return 3; }
+            const double t_a = now_s(); long long nl = 0; unsigned long long ms_sum = 0; int ns = 0;
+            while (now_s() - t_a < optix_energy_s) {
+                for (int q = 0; q < 20; ++q) { if (optix_clear) CK(cudaMemsetAsync((void *)prm.out, 0x77, NR * sizeof(RefOut))); OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, NR, 1, 1)); ++nl; }
+                CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+                if (nl % 400 == 0) { nvmlDeviceGetClockInfo(nd, NVML_CLOCK_SM, &smc1); ms_sum += smc1; ++ns; }
+            }
+            CK(cudaDeviceSynchronize()); const double t_b = now_s();
+            nvmlDeviceGetTotalEnergyConsumption(nd, &e1); nvmlDeviceGetClockInfo(nd, NVML_CLOCK_SM, &smc1); nvmlDeviceGetClockInfo(nd, NVML_CLOCK_MEM, &mc1); nvmlDeviceGetPowerUsage(nd, &pw);
+            printf("OXENERGY {\"mJ\": %llu, \"s\": %.6f, \"launches\": %lld, \"rays\": %u, \"sm_mhz_end\": %u, \"sm_mhz_mean\": %.1f, \"mem_mhz\": %u, \"power_mW_end\": %u}\n", e1 - e0, t_b - t_a, nl, (unsigned)NR, smc1, ns ? (double)ms_sum / ns : 0.0, mc1, pw);
+            nvmlShutdown();
+        }
     }
     std::vector<RefOut> ref(NR); unsigned long long inst[18];
     CK(cudaMemcpy(ref.data(), prm.out, NR * sizeof(RefOut), cudaMemcpyDeviceToHost));
