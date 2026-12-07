@@ -7,7 +7,7 @@ Predictions: model/predictions_bvh_window_tiling.md. Code: ttu/bench/BVH_7/run2.
 | W1: +0x14 first reference 0 to 1 | slot 0's window empty: triangle 0 invisible, overlap rays fall to triangle 1 (t 3) | exactly that, 20 of 32 hit, all lanes matched |
 | W2: slot 0 end triangle 1 to 2 | slot 1's window empty: triangle 2 rays miss | exactly that, 16 of 32 hit, all lanes matched |
 Miss tiles all ones in every case. Hit tile: the first lane's ray gives t 2 (E4, W2) or 3 (W1) as predicted.
-Meaning: the unit tests the stored slot box before the triangle (so the earlier z edit of F682 that left the box was a ray not rejected because its box was still hit, not a missing check), and the leaf window (cursor start in +0x14 and each slot's end triangle) decides which block references a slot tests, as the cursor model said.
+Meaning: the unit tests the stored slot box before the triangle. This is consistent with F682's z edit (triangle moved along the ray direction, so the ray still crosses the stored box; not checked separately). And the leaf window (cursor start in +0x14 and each slot's end triangle) decides which block references a slot tests, as the cursor model said.
 ## Sphere tiling kill test (CPU only)
 Real OptiX custom primitive GAS (compacted) of cubes +-r, exact CPU walk of the decoded tree (cwalk), 65,536 queries (first points).
 | | uniform 262,144, r 0.021 | Porto 1M, r 4.29e-6 |

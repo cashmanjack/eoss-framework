@@ -148,6 +148,7 @@ def swrun(scene, kind, var, block=128, reps=11, energy=0, label='sw', leaf=None)
     idle(); t_ = tag(scene); out = '%s/%s_%s_%s_v%d_b%d_%s.json' % (RAW, label, t_, kind, var, block, stamp()); assert not os.path.exists(out)
     env = dict(ENV, CUDA_VISIBLE_DEVICES='1', CUDA_DEVICE_ORDER='PCI_BUS_ID'); env.pop('TTU_GPU', None)
     if leaf: env['SWRT_LEAF'] = str(leaf)
+    if os.environ.get('SWRT_NOCLEAR'): env['SWRT_NOCLEAR'] = '1'
     p = sh(['timeout', '-k', '2', '120', SWRT, '%s/tris_%s.bin' % (TOP, t_), '%s/rays_%s.bin' % (TOP, kind), '%s/ref_%s_%s.bin' % (TOP, t_, kind), out, str(var), str(block), str(reps), str(energy)], env=env)
     if p.returncode not in (0, 1) or not os.path.exists(out): sys.exit('STOP swrt %s:\n%s\n%s' % (out, p.stdout[-2000:], p.stderr[-2000:]))
     j = json.load(open(out)); bad = j['bad_hit'] + j['bad_prim'] + j['bad_t']

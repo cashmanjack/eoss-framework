@@ -221,7 +221,8 @@ int main(int argc, char **argv)
 #define TC(V) case V: trace<false, V><<<grid, block>>>(dbn, dwn, dtri, dtid, dr, (unsigned)n, dout, nullptr); break;
             TC(0) TC(1) TC(2) TC(3) TC(4) TC(5) TC(6) default: trace<false, 7><<<grid, block>>>(dbn, dwn, dtri, dtid, dr, (unsigned)n, dout, nullptr); } };
     cudaEvent_t e0, e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1)); std::vector<float> ms;
-    for (int k = 0; k < reps; ++k) { CK(cudaMemset(dout, 0, n * 8)); CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0)); launch(); CK(cudaEventRecord(e1)); CK(cudaEventSynchronize(e1)); CK(cudaGetLastError()); float m; CK(cudaEventElapsedTime(&m, e0, e1)); ms.push_back(m); }
+    const bool noclear = getenv("SWRT_NOCLEAR") != nullptr;   // F724: clear the 8 MB output only before the first launch (the kernel stores every record)
+    for (int k = 0; k < reps; ++k) { if (k == 0 || !noclear) CK(cudaMemset(dout, 0, n * 8)); CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0)); launch(); CK(cudaEventRecord(e1)); CK(cudaEventSynchronize(e1)); CK(cudaGetLastError()); float m; CK(cudaEventElapsedTime(&m, e0, e1)); ms.push_back(m); }
     std::vector<Hit> out(n); CK(cudaMemcpy(out.data(), dout, n * 8, cudaMemcpyDeviceToHost));
     size_t bad_hit = 0, bad_prim = 0, bad_t = 0, hits = 0; long long first_bad = -1; double maxrel = 0;
     for (size_t i = 0; i < n; ++i) {
