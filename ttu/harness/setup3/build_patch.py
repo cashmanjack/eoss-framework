@@ -127,6 +127,12 @@ def cs2r_globaltimer(rd):
     return ctrl.write_control(instr, stall=2, yield_=1, wr_bar=7, rd_bar=7, wt_bar=0)
 
 
+def ldg_ca64(rd, ra, imm):
+    """LDG.E.64.STRONG.SM Rd:Rd+1, [Ra.64 + imm] (L1 allocating, as nvcc 12.8 encodes ld.global.ca.u64, bytes checked 2026-12-07): ldg_ca with size bit 73 (hi word 0xc1ebb00)."""
+    assert 0 <= imm < (1 << 23) and rd % 2 == 0 and imm % 8 == 0
+    return _instr(0x7981 | (rd << 16) | (ra << 24) | (imm << 40), 0xc1ebb00, 1, 1, 2, 7, 0)
+
+
 def ldg_ca(rd, ra, imm):
     """LDG.E.STRONG.SM Rd, [Ra.64 + imm] (L1 allocating, as nvcc 12.8 encodes ld.global.ca):
     opcode 0x981, writes scoreboard 2."""
@@ -316,7 +322,7 @@ def cctl_loop_words(stage, ns):
 
 
 def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out=95, preclk=False, barnops=1,
-          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0, sumonly=False, nocommit=False):
+          twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0, sumonly=False, nocommit=False, ray32=False):
     global INPUTS, GROUP_LEN, _BRA_SM
     _BRA_SM = sm
     if emit:   # rehosting (Jack 2026-11-24): the group and the ISETP come from the EoSS encoder (ttu/rehost/emit_group.py), no dump is opened, no OptiX byte is read.
@@ -446,6 +452,11 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     assert ex
 
     body = list(prologue)
+    if ray32:   # lane records 8 words apart instead of 96: R4 = gid x 8 (the nvcc prologue's IMAD R4, R0, 0x60, RZ), rays from word 128 on
+        assert coal and hoist and lean_ld and outer and slim and loop and remap and stride % 8 == 0, '--ray32: needs --coal --hoist --lean-ld --outer --slim --loop --remap, stride = lanes x 8'
+        hit = [i for i, b in enumerate(body) if low12(b) == 0x824 and ((W(b) >> 16) & 0xff) == 4 and (W(b) >> 32) & 0xffffffff == 0x60]
+        assert len(hit) == 1, 'IMAD R4, R0, 0x60 not found once in the prologue: %s' % hit
+        body[hit[0]] = field(body[hit[0]], 32, 8, 32)
     CP = 60 if remap else 94
     OW, OC, OS, OWI = 0, 53, 58, 1     # --outer: R0 = 4 (word to byte factor), R53 = outer rounds left, R58 = stride in words, R1 = word index of the lane's current record
     outer_at = None
@@ -453,6 +464,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         assert loop and slim and remap and 1 <= outer <= 1 << 20 and ((0 < stride < 1 << 32) or (same_record and stride == 0)) and not sync, '--outer: needs --loop (slim, remap), no --sync, --stride words per round (or --same-record with stride 0: every round reuses the lane\'s own record, Phase 10i)'
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))   # R4 = gid x 96 comes from an IMAD in the nvcc prologue (fast forwarding to the next IMAD only): wait for it
         body.append(mov_reg(OWI, 4, 6))
+        if ray32: body.append(iadd3_imm(OWI, OWI, 128, 6))   # rays start at word 128 (byte 0x200), after the constants
         if coal: body.append(mov_reg(CO['OG'], 0, 6))                  # global lane id (R0 is overwritten next)
         body.append(iadd3_imm(OW, 255, 4, 6))
         body.append(iadd3_imm(OC, 255, outer, 6))
@@ -489,6 +501,9 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         assert 1 <= loop <= 64
     def reload_ld(r):
         if r in RAYSLOT:
+            if ray32:   # pairs: the even word loads both, the odd word nothing (returns None)
+                if RAYSLOT[r] % 2: return None
+                return ldg_ca64(phys(r), in_ptr, 4 * (RAYSLOT[r] - 8))
             if lean or lean_ld: return ldg_ca(phys(r), in_ptr, 4 * RAYSLOT[r])
             return field(field(field(ldg[r], 16, phys(r)), 24, in_ptr), 40, 4 * RAYSLOT[r], 24)
         return field(field(ldg[r], 16, phys(r)), 24, CP)
@@ -520,6 +535,11 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
             body.append(mov_reg(phys(r), COPY[r], 1)); continue          # restored from its copy
         if hoist and r in HZERO:
             body.append(mov_reg(phys(r), 255, 1)); continue              # a zero word
+        if ray32 and slim and r in RAYSLOT:
+            if RAYSLOT[r] % 2 == 0:
+                assert phys(r) % 2 == 0 and phys(r + 1) == phys(r) + 1 and RAYSLOT[r + 1] == RAYSLOT[r] + 1, 'ray word pair %d not an aligned register pair' % r
+                body.append(ldg_ca64(phys(r), in_ptr, 4 * (RAYSLOT[r] - 8)))
+            continue
         if slim and r in RAYSLOT:
             body.append(ldg_ca(phys(r), in_ptr, 4 * RAYSLOT[r]) if (lean or lean_ld) else field(field(field(ldg[r], 16, phys(r)), 24, in_ptr), 40, 4 * RAYSLOT[r], 24))
         elif slim:
@@ -714,7 +734,8 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         for d, sx in ((2, 70), (3, 71), (70, 56), (71, 57), (32, 58), (33, 59), (44, 60), (45, 61)):   # next query's 0x190 / 0x180 words
             body.append(mov_reg(ph(d), ph(sx), 1))
         for r in RELOAD:
-            body.append(mov_reg(phys(r), COPY[r], 1) if hoist and r in COPY else reload_ld(r))
+            _ins = mov_reg(phys(r), COPY[r], 1) if hoist and r in COPY else reload_ld(r)
+            if _ins is not None: body.append(_ins)
         body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))       # reloads done
         # --nocommit (custom primitive candidates, leaf slot cost 2026-12-05): the candidate is not committed, i.e. tmax is not changed (the two moves are NOPs with the same stalls); the record keeps the last hit answer
         body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=4) if nocommit else lop3_abs_imm(4, ph(17), LB45, 0x7fffffff, 4))   # @P4 tmax = |best t| in 0x50 and 0xD0
@@ -779,7 +800,7 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
             body[-1 - k] = ctrl.write_control(body[-1 - k], rd_bar=5)
         body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))
         body.append(iadd3_imm(OWI, OWI, stride, 6))
-        if coal: body.append(iadd3_imm(CO['OG'], CO['OG'], stride // 96, 6))
+        if coal: body.append(iadd3_imm(CO['OG'], CO['OG'], stride // (8 if ray32 else 96), 6))
         body.append(iadd3_imm(OC, OC, 0xffffffff, 6))
         body.append(lop3(0, OC, 255, 255, 0xfc, 13, pu=5))                        # P5 = rounds left
         body.append(bra_back(5, 7, (outer_at - (len(body) + 1)) * 16))             # @P5 BRA L0
@@ -911,6 +932,7 @@ if __name__ == '__main__':
     a.add_argument('--lean-st', action='store_true', help='only the 3 result words + rounds left of --lean (loads as the default build; host needs --lean)')
     a.add_argument('--hoist', action='store_true', help='ablation: constant input words loaded once before the outer loop (needs --loop --outer)')
     a.add_argument('--sumonly', action='store_true', help='F643 follow up: nothing stored per ray; OR and AND of the result words over all rounds, one 16 byte record per lane at the end (--coal --hoist --same-record --regs 96; host --coal)')
+    a.add_argument('--ray32', action='store_true', help='F722 (needs --coal --hoist --lean-ld --outer, host --ray32): compact rays, 32 bytes per ray at byte 0x200 of the input (lane stride 32 bytes, OptiX\'s layout), 64 bit ray loads (8 instead of 16 loads, 4 instead of 4 reloads halved) ')
     a.add_argument('--nocommit', action='store_true', help='--loop: do not commit a returned candidate (custom primitives): the two tmax updates become NOPs')
     a.add_argument('--coal', action='store_true', help='ablation: one coalesced 16 byte STG.128 record per ray (host --coal)')
     a.add_argument('--lclock', action='store_true', help='HG_1 (with --slim --remap --loop, no --outer): clock64 before the first group and after the resume loop ended, stored to slots 16, 17 (start) and 18, 19 (end) of the lane record (host --lclock)')
@@ -927,4 +949,4 @@ if __name__ == '__main__':
     x = a.parse_args()
     if x.sm == 120 and x.dump.endswith('sm89_pipeline_fnaddr-0x14000.bin'): x.dump = os.path.join(HERE, '..', '..', '..', 'notes', 'setup4_sm120', 'dump_sm120_fn-0x20000_len0x20000.bin')
     build(x.stage, x.bin, None if x.emit else x.dump, x.out or '%s_s%d%s%s%s' % (x.bin, x.stage, 'c' if x.clock else '', 'b' if x.sync else '', 'r%d' % x.regs if x.regs else '') + ('m%d' % x.max_out if x.max_out != 95 else '') + ('p' if x.preclk else '') + ('n%d' % x.barnops if x.barnops != 8 else '') + ('t' if x.twice else '') + ('k' if x.compact_out else '') + ('f' if x.smfilter else '') + ('g' if x.gtime else '') + ('x' if x.remap else '') + ('h%d' % x.thrash if x.thrash else '') + ('q' if x.sr133 else '') + ('d' if x.dualgo else '') + ('z%d' % x.sleepb if x.sleepb else '') + ('a%d' % x.alu if x.alu else '') + ('l' if x.slim else '') + ('L%d' % x.loop if x.loop else '') + ('o%ds%d' % (x.outer, x.stride) if x.outer else '') + ('N' if x.lean else '') + ('Nl' if x.lean_ld else '') + ('Ns' if x.lean_st else '') + ('H' if x.hoist else '') + ('C' if x.coal else '') + ('I' if x.ias else '') + ('W%d' % x.prewarm if x.prewarm else '') + ('T%d' % x.l1t if x.l1t else '') + ('n' if x.l1t_nofirst else '') + ('S%d' % x.sectors if x.sectors != 1 else '') + ('Y' if x.bypass else '') + ('D' if x.decoy else '') + ('B' if x.bypass_first else '') + ('F' if x.ownfence else '') + ('K' if x.sibccctl else '') + ('O' if x.ownccctl else '') + ('e%d' % x.delay if x.delay else '') + ('M%d' % x.stream if x.stream else ''),
-          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns, sumonly=x.sumonly, nocommit=x.nocommit)
+          x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns, sumonly=x.sumonly, nocommit=x.nocommit, ray32=x.ray32)

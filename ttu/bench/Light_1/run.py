@@ -10,6 +10,7 @@ stagegate = S.stagegate
 TOP = '/dev/shm/light'; RAW = '/dev/shm/light_raw'; K = 32
 KINDS = {'base': ([], []), 'lean': (['--lean'], ['--lean']), 'coal': (['--coal'], ['--coal']), 'cld': (['--coal', '--lean-ld'], ['--coal']),
          'ch': (['--coal', '--hoist'], ['--coal']), 'chld': (['--coal', '--hoist', '--lean-ld'], ['--coal'])}
+KINDS['chldR'] = (['--coal', '--hoist', '--lean-ld', '--ray32'], ['--coal', '--ray32'])   # F722: compact 32 byte rays (OptiX's layout), 64 bit ray loads
 TINY = (1, 28, 1)
 for _k in list(KINDS): KINDS[_k + 'P'] = KINDS[_k]   # 'P': the same build on a rays file in blocked order (warp w of the grid fires tiles w*R .. w*R+R-1 in its rounds), like OptiX's launch order
 for _k in list(KINDS): KINDS[_k + 'S'] = (KINDS[_k][0] + ['--same-record'], KINDS[_k][1])   # 'S': every round of a lane reuses its record (F643's same record), one round of rays
@@ -36,7 +37,7 @@ def build(kind, g):
         if os.path.exists(out): continue
         bf = KINDS[kind][0]
         cmd = [S.VENV, os.path.join(S.S3, 'build_patch.py'), '--stage', str(stage), '--bin', S.HOST, '--slim', '--remap', '--compact-out', '--regs', '96' if '--hoist' in bf else '72', '--max-out', '61', '--loop', str(K),
-               '--outer', str(g[2]), '--stride', '0' if isS(kind) else str(g[0] * g[1] * 32 * 96), '--out', out] + bf
+               '--outer', str(g[2]), '--stride', '0' if isS(kind) else str(g[0] * g[1] * 32 * (8 if '--ray32' in bf else 96)), '--out', out] + bf
         p = S.sh(cmd, env=S.ENV)
         if p.returncode: sys.exit(p.stdout + p.stderr)
         c = S.sh([S.VENV, os.path.join(S.S3, 'check_seq.py'), out], env=S.ENV)
@@ -45,7 +46,7 @@ def build(kind, g):
 
 
 def args(kind, g, scene, extra=()):
-    return ['--scene', scene, '--gopaque', '--warps', str(g[1]), '--blockrays', '--slim', '--loop', '--blocks', str(g[0]), '--quick'] + ([] if isS(kind) else ['--outer', str(g[2])]) + KINDS[kind][1] + list(extra)
+    return ['--scene', scene, '--gopaque', '--warps', str(g[1]), '--blockrays', '--slim', '--loop', '--blocks', str(g[0]), '--quick'] + ([] if isS(kind) else ['--outer', str(g[2])]) + KINDS[kind][1] + (['--noclear'] if os.environ.get('LIGHT_NOCLEAR') else []) + (['--optix-clear'] if os.environ.get('LIGHT_OXCLEAR') else []) + list(extra)
 
 
 def gate(kind, g):
