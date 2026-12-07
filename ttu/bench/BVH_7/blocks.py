@@ -10,7 +10,7 @@ leaf = struct.unpack_from('<Q', d, 0x10)[0]; res = []; stat = C()
 for o in range(leaf, len(d), 128):
     b = d[o:o + 128]
     if not any(b): stat['zero block'] += 1; continue
-    Cw = struct.unpack_from('<I', b, 124)[0]; nt = ((Cw >> 20) & 31) + 1
+    Cw = struct.unpack_from('<I', b, 124)[0]; nt = ((Cw >> 20) & 15) + 1
     vs, w, pos = blk.decode_stream(b, 3 * nt - 1)
     prims = []
     for k in range(nt):

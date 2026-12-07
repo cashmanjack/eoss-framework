@@ -3,13 +3,14 @@ def bits_of(blk): return int.from_bytes(blk, 'little')
 def decode_stream(blk, nvert_extra, widths=None):
     C = struct.unpack_from('<I', blk, 124)[0]
     w = widths or [((C >> (5 * a)) & 31) + 1 for a in range(3)]
+    tz = (C >> 24) & 31   # shared trailing zero bits of every stored coordinate (found on the edit scene, 2026-12-07)
     big = bits_of(blk); anchor = struct.unpack_from('<3I', blk, 0); pos = 96; out = [anchor]
     for _ in range(nvert_extra):
         v = []
         for a in range(3):
             lo = (big >> pos) & ((1 << w[a]) - 1); pos += w[a]
-            m = (1 << w[a]) - 1
-            v.append((anchor[a] & ~m & 0xffffffff) | lo)
+            m = ((1 << w[a]) - 1) << tz
+            v.append((anchor[a] & ~m & 0xffffffff) | (lo << tz))
         out.append(tuple(v))
     return out, w, pos
 

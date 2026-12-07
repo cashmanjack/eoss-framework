@@ -56,7 +56,7 @@ def bary(tri, x, y):
 # the edits: new vertices (all of them) as the decoder rules (docs: model/results_bvh_spec.md) say they read back
 EDITS = {   # name: (description, new triangle, GAS words changed (index in block, new value as function of old words))
     'e1_anchor_x': ('anchor vertex x low bit 22 set: 0.25 -> 0.375, only the anchor moves (its x is not shared)', ((0.375, 0.25, 2.0), B, Cc)),
-    'e2_b_x': ('vertex 1 x stored field changed: 0.75 -> 0.625, only vertex 1 moves', (A, (0.625, 0.25, 2.0), Cc)),
+    'e2_b_x': ('vertex 1 x stored field (3 bits above the shared trailing zeros) changed: 0.75 -> 0.5, only vertex 1 moves', (A, (0.5, 0.25, 2.0), Cc)),
     'e3_anchor_z_prefix': ('anchor z bit 23 set: the shared z prefix changes, so all three z become 4.0 (outside the node box z = 2)', ((0.25, 0.25, 4.0), (0.75, 0.25, 4.0), (0.25, 0.75, 4.0))),
 }
 
@@ -64,7 +64,7 @@ EDITS = {   # name: (description, new triangle, GAS words changed (index in bloc
 def rays_set():
     """32 rays +z from z = 0 at xy points (seed 5) at least 0.012 from every edge of the unedited and the two moved triangles: 8 where only e1 changes the hit, 8 where only e2 does, 8 inside all three, 8 outside all three"""
     import random
-    r = random.Random(5); tris = [(A, B, Cc), ((0.375, 0.25, 2.0), B, Cc), (A, (0.625, 0.25, 2.0), Cc)]
+    r = random.Random(5); tris = [(A, B, Cc), ((0.375, 0.25, 2.0), B, Cc), (A, (0.5, 0.25, 2.0), Cc)]
     pool = [(round(r.uniform(0.15, 0.85), 4), round(r.uniform(0.15, 0.85), 4)) for _ in range(4000)]
     pool = [p for p in pool if all(edge_margin(t, *p) >= 0.012 for t in tris)]
     h = lambda p: tuple(inside(t, *p) for t in tris)
@@ -103,10 +103,14 @@ def edit_file(name, gas):
     leaf = struct.unpack_from('<Q', gas, 0x10)[0]; w = lambda i: struct.unpack_from('<I', gas, leaf + 4 * i)[0]
     assert (fl(w(0)), fl(w(1)), fl(w(2))) == A, 'block word 0..2 is not the anchor vertex'
     if name == 'e1_anchor_x': pk = [(leaf + 0, w(0) | (1 << 22))]
-    elif name == 'e2_b_x':
-        old = w(3); new = (old & ~((1 << 25) - 1)) | (u32(0.625) & ((1 << 25) - 1)); assert fl((w(0) & ~((1 << 25) - 1)) | (old & ((1 << 25) - 1))) == 0.75, 'vertex 1 x field not as decoded'
-        pk = [(leaf + 12, new)]
+    elif name == 'e2_b_x': pk = [(leaf + 12, (w(3) & ~7) | 4)]   # x field of vertex 1 = 3 bits at stream bit 96 (word 3 bits 0..2): 5 -> 4
     elif name == 'e3_anchor_z_prefix': pk = [(leaf + 8, w(2) | (1 << 23))]
+    # the decoder (model/results_bvh_spec.md) must read the edited block as the triangle this edit is predicted to give
+    sys.path.insert(0, HERE); import blocks2
+    blk0 = bytearray(gas[leaf:leaf + 128])
+    for o, v in pk: blk0[o - leaf:o - leaf + 4] = struct.pack('<I', v)
+    nt, ids, uniq, tris, pos = blocks2.decode_block(bytes(blk0)); got = tuple(tuple(fl(x) for x in v) for v in tris[uniq[0]])
+    assert got == tuple(tuple(v) for v in EDITS[name][1]), (name, got, EDITS[name][1])
     path = '%s/pk_%s.txt' % (TOP, name); open(path, 'w').write(''.join('%d %d\n' % (o, v - (1 << 32) if v >= 1 << 31 else v) for o, v in pk)); return path
 
 

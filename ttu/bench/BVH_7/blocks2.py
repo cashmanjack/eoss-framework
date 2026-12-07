@@ -1,12 +1,12 @@
 """Decode every block of a GAS with the rules found so far and check against the soup. usage: blocks2.py GAS TRIS [OUT.pkl]
-Rules: footer word C (last 4 bytes): bits 0..14 = three 5 bit fields, stored low bit count per axis minus 1; bits 15..19 = id width minus 1; bits 20..24 = number of references minus 1.
+Rules: footer word C (last 4 bytes): bits 0..14 = three 5 bit fields, stored low bit count per axis minus 1; bits 15..19 = id width minus 1; bits 20..23 = number of references minus 1; bits 24..28 = shared trailing zero count T (bit 29 always set); the stored fields are the bits above T.
 Vertex stream from bit 0: vertex 0 whole (96 bits), then for every further vertex the low w bits of each axis (upper bits from vertex 0); unique primitives in first appearance order, 3 vertices each.
 Ids: third footer word low 30 bits = id of reference 0; reference k (k >= 1) low (idwidth) bits at bit 944 - 14 (nt - 2) - idwidth k, upper bits from id 0."""
 import sys, struct, collections
 sys.path.insert(0, __file__.rsplit('/', 1)[0]); import blk
 C = collections.Counter
 def decode_block(b):
-    Cw = struct.unpack_from('<I', b, 124)[0]; nt = ((Cw >> 20) & 31) + 1
+    Cw = struct.unpack_from('<I', b, 124)[0]; nt = ((Cw >> 20) & 15) + 1
     ids, w = blk.decode_ids(b, nt)
     uniq = []
     for i in ids:
