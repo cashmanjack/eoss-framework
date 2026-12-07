@@ -149,3 +149,24 @@ static inline bool poke_plan(const std::string &text, const std::vector<unsigned
     if (c1 == POKE_BAD) { err = "this edit leaves a malformed structure (" + e1 + ")"; return false; }
     return true;
 }
+
+// LEAF mode (BVH_7, 2026-12-07, predictions model/predictions_bvh_spec.md C1): words of the triangle block section only. The node region, the header and the footer words (last 16 bytes) of every block stay untouched, so the tree stays a tree.
+// Lines are `offset value` (decimal, byte offset in the GAS, 4 byte aligned), at most POKE_MAX words, each inside [u64 at 0x10, size) and not inside the last 16 bytes of a 128 byte block of that section.
+static inline bool poke_plan_leaf(const std::string &text, const std::vector<unsigned char> &gas, std::vector<unsigned char> &after, std::string &report, std::string &err) {
+    std::vector<PokeWord> p; if (text.find("sym ") != std::string::npos) { err = "no symbolic lines in leaf mode"; return false; }
+    if (!poke_parse(text, p, err, &gas)) return false;
+    unsigned long long root; unsigned nn; if (!poke_header(gas, root, nn, err)) return false;
+    const unsigned long long leaf = poke_u64(gas, 0x10);
+    if (leaf < root + 128ull * nn || leaf > gas.size() || (leaf & 127)) { err = "leaf section offset does not fit the image"; return false; }
+    if (p.size() > POKE_MAX) { err = "poke count " + std::to_string(p.size()) + " (1 to " + std::to_string(POKE_MAX) + ")"; return false; }
+    std::set<unsigned long long> seen;
+    for (const PokeWord &w : p) {
+        if (w.off & 3) { err = "misaligned offset " + std::to_string(w.off); return false; }
+        if (w.off < leaf || w.off + 4 > gas.size()) { err = "offset outside the leaf section " + std::to_string(w.off); return false; }
+        if (!seen.insert(w.off).second) { err = "offset twice " + std::to_string(w.off); return false; }
+        if ((w.off - leaf) % 128 >= 112) { err = "offset inside the footer of a block (last 16 bytes) " + std::to_string(w.off); return false; }
+    }
+    after = gas; poke_apply(after, p);
+    report = "poke (leaf mode): " + std::to_string(p.size()) + " words in the triangle block section, node region and header untouched";
+    return true;
+}
