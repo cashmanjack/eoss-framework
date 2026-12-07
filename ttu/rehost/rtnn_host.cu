@@ -393,7 +393,7 @@ int main(int argc, char **argv)
         if (serial) { for (unsigned q = 0; q < TOTAL && e == cudaSuccess; ++q) { ttu_one<<<1, 32>>>(din + (size_t)q * N, dout + (size_t)q * N); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize(); } }
         else ttu_one<<<blocks, LANES>>>(din, dout);
         cudaEvent_t t0 = nullptr, t1 = nullptr;   // 2026-12-06 (Arkade timing, same timer): no host synchronization between the two kernels inside the e0..e1 span; the top kernel's own time is read after e1
-        if (topk_k && e == cudaSuccess) { CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); if (g_topk_heap) topk_heap_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, TOTAL, topk_k, r2, dti, dtd); else topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); }
+        if (topk_k && e == cudaSuccess) { CK(cudaEventCreate(&t0)); CK(cudaEventCreate(&t1)); CK(cudaEventRecord(t0)); if (g_topk_heap) topk_heap_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, TOTAL, topk_k, r * r, dti, dtd); else topk_kernel<<<(TOTAL + 127) / 128, 128>>>(dP, dQ, dout, OW, cap, TOTAL, topk_k, r2, dti, dtd); CK(cudaEventRecord(t1)); }
         CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); if (t0) { float tm; CK(cudaEventElapsedTime(&tm, t0, t1)); topk_ms.push_back(tm); } }
     }
