@@ -22,7 +22,7 @@ C1 = load('conc1', os.path.join(HERE, '..', 'Conc_1', 'conc_run.py'))
 C3 = load('conc3', os.path.join(HERE, '..', 'Conc_3', 'conc3_run.py'))
 T = load('tsem', os.path.join(HERE, '..', 'Trav_sem', 'run.py'))
 Q, HALF, LANES, W, K = C1.Q, C1.HALF, C1.LANES, 20, 32
-TOP = '/dev/shm/conc6'; D = TOP + '/w'; RAW = os.path.expanduser('~/eoss/notes/tethys/conc6'); WRAP = os.path.join(CM.S3, 'run.py')
+TOP = '/dev/shm/conc6'; D = TOP + '/w'; RAW = os.environ.get('CONC6_RAW') or os.path.expanduser('~/eoss/notes/tethys/conc6'); WRAP = os.path.join(CM.S3, 'run.py')   # CONC6_RAW: raw output elsewhere (home was at its quota on 2026-12-06: /dev/shm, summaries copied after)
 KERNEL = {'old': dict(regs='72', bflags=['--lean'], hflags=['--lean']), 'light': dict(regs='96', bflags=['--coal', '--hoist', '--lean-ld'], hflags=['--coal'])}
 SCENES = (('soup:100000', 'rnd'), ('tri1', 'coh'))
 
@@ -40,6 +40,31 @@ def arms(group):
     """list of (name, G, compute spec or None)"""
     if group == 'main': return [c for c in C1.configs('main') if c[2]]
     if group == 'smoke': return [('sib_mem1', Q, 'mem:sib:1')]
+    if group in ('c4smoke', 'c4sweep', 'c4dram', 'c4thr', 'c4pg', 'c4pg2', 'c4gpc'):    # F675: the Conc_4 footprint sweep (fig09) and F229's throttles with the light kernel; random rays only
+        a = []
+        def add(t, pl, lim, d=0):
+            nm = '%s_%s%d' % ('hi' if pl == 'high' else pl, t, lim) + ('_d%d' % (d // 1000) if d else '')
+            a.append((nm, Q, '%s:%s:%d:%d' % (t, pl, lim, d) if d else '%s:%s:%d' % (t, pl, lim)))
+        if group == 'c4gpc':   # F678 part 3: fewer RT SMs (blocks on SMs 0, 2, ..., 2G-2), the stream on SMs 64 to 127: does the loss belong to some RT SMs only?
+            for G in (8, 16, 24, 32):
+                for t in ('pgfew', 'pgmany'): a.append(('G%d_hi_%s2' % (G, t), G, '%s:high:2' % t))
+            return a
+        if group == 'c4pg2':   # F678 part 2: steady rates without sleep bursts: L2 resident random line streams with 1 to 32 pages per warp load, and small hot sets, on other TPCs
+            for t in ('pgfew', 'l2fp4', 'l2fp8', 'l2fp16', 'l2fp32', 'l2fp64p1', 'l2fp64p2', 'l2fp64p4', 'l2fp64p8', 'l2fp64p16', 'l2fp64p32'): add(t, 'high', 2)
+            return a
+        if group == 'c4pg':    # F678: pgfew on other TPCs against its line rate, and the other page streams unthrottled (hi only; sib pgfew at 0 and 20 us for reference)
+            for dn in (0, 5000, 10000, 20000, 40000, 80000, 150000): add('pgfew', 'high', 2, dn)
+            add('pgfew', 'high', 1)
+            for t in ('pgmany', 'pgodd', 'pgfar', 'memcg'): add(t, 'high', 2)
+            add('pgmany', 'high', 2, 20000); add('pgfew', 'sib', 4); add('pgfew', 'sib', 4, 20000)
+            return a
+        for pl, lim in (('sib', 4), ('high', 2)):
+            if group == 'c4thr':
+                for d in (0, 150000, 800000): add('mem', pl, lim, d)
+            else:
+                for t in (('l2fp512', 'l2fp1024') if group == 'c4dram' else ('l2fp40', 'l2fp56', 'l2fp72', 'l2fp96', 'l2fp120', 'dramfew')):
+                    add(t, pl, lim); add(t, pl, lim, 150000)
+        return a[:1] if group == 'c4smoke' else a
     return C3.arms(group)
 
 
@@ -71,7 +96,7 @@ def main(kernel, group, reps):
     for f in (out_json, csvf):
         if os.path.exists(f): sys.exit('exists ' + f)
     for f in ('words.txt', 'setup3_dev.ptx'): shutil.copy(TOP + '/' + f, D)
-    AR = arms(group); Gs = sorted({g for _, g, _ in AR} | {Q})
+    AR = arms(group); SC = SCENES[:1] if group.startswith('c4') else SCENES; Gs = sorted({g for _, g, _ in AR} | {Q})
     b = {}
     for G in Gs:
         for stg in (0, 1): b[(stg, G)] = '%s/%s_s%d_g%d' % (D, kernel, stg, G); build(kernel, stg, G, R, b[(stg, G)]); print(kernel, 'stage', stg, 'G', G, 'check_seq ALL PASS', flush=True)
@@ -119,6 +144,7 @@ def main(kernel, group, reps):
         row = dict(kernel=kernel, scene=tag, config=name, rep=rep, seq=seq[0], key=key, G=G, rays=n, ms=ms, rays_per_us=rate, wrong=bad, unstored=unst, compute=comp, raw=os.path.basename(rj))
         if comp:
             rr = [l['citers'] / l['cwin_s'] for l in L if l.get('cwin_s')]; row['compute_with_rt'] = st.median(rr); row['compute_alone'] = j['compute_alone_iters'] / j['compute_alone_s']
+            row['lines_per_s'] = [l['citers'] / l['cwin_s'] * 12288 for l in L if l.get('cwin_s')]; row['lat_cyc'] = [l['clat_cyc'] / l['clat_n'] for l in L if l.get('clat_n')]
         window(rj, key); seq[0] += 1; rows.append(row)
         print('  r%d %-10s %-18s RT %7.1f rays/us wrong %d unstored %d %s' % (rep, tag, name, rate, bad, unst, '' if not comp else '| compute %.3fx alone' % (row['compute_with_rt'] / row['compute_alone'])), flush=True)
         for f in (fin, ref):
@@ -130,7 +156,7 @@ def main(kernel, group, reps):
         for scene, kind in SCENES:    # smallest first: the tiny launch (no compute)
             tag = scene.replace(':', '')
             run_wrap(b[(1, 'tiny')], small[tag], '%s/s1_tiny_%s_%s.json' % (raw, tag, CM.stamp()), hargs(kernel, scene, Q, 2, [], 2)); print(tag, 'tiny stage 1 ok', flush=True)
-        for scene, kind in SCENES:
+        for scene, kind in SC:
             tag = scene.replace(':', '')
             for rep in range(reps):
                 for name, G, comp in AR:
