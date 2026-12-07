@@ -87,6 +87,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         std::chrono::steady_clock::time_point bp;
         auto blap = [&](int k) { const auto t = std::chrono::steady_clock::now(); bb[k] += std::chrono::duration<double, std::milli>(t - bp).count(); bp = t; };
         int straddles = 0;
+        unsigned long long st_off = 0, st_ses = 0;   // E2E_STATS=1, first search only: candidates offered (out word 0) and sessions (word 1) of every launched lane, summed over the rounds
         CK(cudaDeviceSynchronize());
         const auto tstart = std::chrono::steady_clock::now(); auto tp = tstart;
         auto lap = [&](int k) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; };
@@ -111,6 +112,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             const CUdeviceptr gas = slots[rd - 1];
             blap(1); OptixTraversableHandle h; OX(optixAccelBuild(ctx, 0, &ao, &bi, 1, tmp, bs.tempSizeInBytes, gas, bs.outputSizeInBytes, &h, nullptr, 0)); CK(cudaDeviceSynchronize()); blap(2); blap(3);
             if (((unsigned long long)gas & 0xffffffffull) + bs.outputSizeInBytes >= 0x100000000ull) { fprintf(stderr, "the GAS straddles a 4 GB boundary\n"); return 2; }
+            if (!reorder_gas_dev((unsigned long long)gas)) return 2;   // --reorder: every tree of every round, before its address is read; counted in tree_build
             lap(PH_BUILD);
             if (rep == 0 && getenv("BUILDHASH")) {   // in the discarded search only: what goes into the build
                 std::vector<unsigned char> b((size_t)npts * 24); CK(cudaMemcpy(b.data(), daabb, b.size(), cudaMemcpyDeviceToHost));
@@ -172,6 +174,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             lap(PH_LAUNCH);
             const float rr = r * r;
             e2e_pack<<<(na + 255) / 256, 256>>>(dout, dact, dstat, dres, na, OW, (unsigned)K, rr, (int)(rd == 15 || first)); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            if (rep == 0 && !dry && getenv("E2E_STATS")) { std::vector<unsigned> oo((size_t)na * OW); CK(cudaMemcpy(oo.data(), dout, oo.size() * 4, cudaMemcpyDeviceToHost)); for (int i = 0; i < na; ++i) { st_off += oo[(size_t)i * OW]; st_ses += oo[(size_t)i * OW + 1]; } }
             CK(cudaMemcpy(stat.data(), dstat, (size_t)na * 4, cudaMemcpyDeviceToHost));
             lap(PH_DOWN);
             // ---- next round's queries ----
@@ -193,6 +196,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         fprintf(jf, "%s\n  {\"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
         for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
         fprintf(jf, ", \"bb_aabb\": %.6f, \"bb_mem\": %.6f, \"bb_accel\": %.6f, \"bb_free\": %.6f, \"straddles\": %d", bb[0], bb[1], bb[2], bb[3], straddles);
+        fprintf(jf, ", \"reorder\": \"%s\", \"reorder_ms_total\": %.6f, \"reorders\": %d, \"st_offered\": %llu, \"st_sessions\": %llu", g_reorder.c_str(), g_reorder_ms, g_reorder_count, st_off, st_ses);
         fprintf(jf, ", \"rounds\": [%s]}", rounds_js.c_str());
         printf("e2e rep %d: %d rounds, total %.3f ms, build %.3f, launch %.4f, table %.3f\n", rep, rd, total, ph[PH_BUILD], ph[PH_LAUNCH], ph[PH_TABLE]); fflush(stdout);
     }
