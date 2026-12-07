@@ -29,9 +29,61 @@ def ancestors(W, off):
     return a
 
 
+def E_opath(d, W, off):
+    return tuple(int(x) for x in opath(d, W, off).strip('/').split('/') if x != '')
+
+
+def opath(d, W, off):
+    """ordinal path of a node: the index among its parent's INTERNAL children, from the root ('/' = root). Stable across processes (OptiX's memory layout is not, F663)."""
+    p = []
+    while W[off]['parent'] is not None:
+        par = W[off]['parent']; p.append([x[0] for x in W[par]['slots'] if x[1] == 'node'].index(W[off]['path'][-1]))
+        off = par
+    return '/' + '/'.join(str(k) for k in reversed(p)) if p else '/'
+
+
+def sym_lines(d, kind, pokes):
+    """the symbolic poke file text for edit(d, kind) (host poke.h format 'sym ...')."""
+    W = tree(d); (off, v), = pokes
+    node = off - (off % 0x80); word = off % 0x80
+    if kind in ('share', 'share2'):
+        tgt = node + 0x80 * v; src = [o for o in W if first_child(d, o) == tgt and o != node]; src = [o for o in src if W[o]['nint'] >= 1][0]
+        return 'sym 1c %s firstchild %s nint %d\n' % (opath(d, W, node), opath(d, W, src), W[node]['nint'])
+    if kind in ('share_leaf', 'base_internal'):
+        src = [o for o in W if struct.unpack_from('<i', d, o + 0x10)[0] == v and o != node and W[o]['nint'] == 0 and (kind == 'base_internal' or True)][0]
+        return 'sym 10 %s base %s nint %d\n' % (opath(d, W, node), opath(d, W, src), W[node]['nint'])
+    tgt = node + 0x80 * v
+    return 'sym 1c %s node %s nint %d\n' % (opath(d, W, node), opath(d, W, tgt), W[node]['nint'])
+
+
 def edit(d, kind):
     """Returns (pokes, text). pokes = [(offset, u32 or int32)]."""
     W = tree(d)
+    if kind == 'base_internal':
+        # a node with NO leaf slots (internal children only, depth >= 3, the most internal children) gets the leaf base of a leaf only node in another part of the tree: does the unit read +0x10 on such a node (F708)?
+        cand = sorted([o for o, n in W.items() if n['depth'] >= 3 and n['nint'] >= 2 and all(s[1] == 'node' for s in n['slots'])], key=lambda o: (-W[o]['nint'], W[o]['depth']))
+        p2 = cand[0]; don = [o for o, n in W.items() if n['nint'] == 0 and struct.unpack_from('<i', d, o + 0x10)[0] != struct.unpack_from('<i', d, p2 + 0x10)[0] and W[o]['path'][:1] != W[p2]['path'][:1]][0]
+        new = struct.unpack_from('<i', d, don + 0x10)[0]
+        return [(p2 + 0x10, new)], 'base_internal: node %#x (depth %d, %d internal children, no leaf slots) now carries the leaf base of node %#x (rel %d, old %d)' % (p2, W[p2]['depth'], W[p2]['nint'], don, new, struct.unpack_from('<i', d, p2 + 0x10)[0])
+    if kind == 'share2':
+        # Dag_2: P2 is visited BEFORE P1 (lower slot order path AND lower x), x ranges disjoint, y and z ranges overlap (one +x ray crosses both regions), same number of internal children, neither an ancestor of the
+        # other. With P2 first, a walk that climbs through the stored parent (P1) after P2's shared child cannot return to P2 (no loop): the cautious choice for the first DAG launch.
+        ops = {o: E_opath(d, W, o) for o in W}
+        cand = [o for o, n in W.items() if n['depth'] >= 3 and n['nint'] >= 1]
+        best = None
+        for a in cand:
+            for b in cand:
+                if a == b or W[a]['nint'] != W[b]['nint'] or ops[a] >= ops[b]: continue
+                A, B = np.array(W[a]['box'], float), np.array(W[b]['box'], float)
+                if A[0, 1] > B[0, 0]: continue
+                if a in ancestors(W, b) or b in ancestors(W, a): continue
+                ov = np.minimum(A[1:, 1], B[1:, 1]) - np.maximum(A[1:, 0], B[1:, 0])
+                if (ov <= 0).any(): continue
+                sc = ov[0] * ov[1] * min(W[a]['depth'], 5)
+                if best is None or sc > best[0]: best = (sc, a, b)
+        _, p2, p1 = best
+        new = (first_child(d, p1) - p2) // 0x80
+        return [(p2 + 0x1c, new)], 'share2: node %#x (depth %d, %d internal children, visited first) now uses node %#x\'s internal children; old rel %d new rel %d' % (p2, W[p2]['depth'], W[p2]['nint'], p1, struct.unpack_from('<i', d, p2 + 0x1c)[0], new)
     if kind in ('share', 'share_leaf'):
         # P1, P2: two non root nodes at the same depth, neither an ancestor of the other, with the same number (>= 1) of internal children (share) or leaf slots only (share_leaf)
         by = {}
@@ -80,6 +132,7 @@ if __name__ == '__main__':
     pokes, text = edit(d, kind); e = apply(d, pokes); print(text, '\npokes (offset, value):', pokes)
     if len(sys.argv) > 4 and sys.argv[3] == 'emit':
         with open(sys.argv[4], 'x') as f: f.write(''.join('%d %d\n' % pv for pv in pokes))
+        with open(sys.argv[4] + '.sym', 'x') as f: f.write(sym_lines(d, kind, pokes))
     root = struct.unpack_from('<Q', d, 0x20)[0]
     boxes = [s[3] for s in gas.slots(d, root)]; lo = np.min([[b[a][0] for a in range(3)] for b in boxes], 0); hi = np.max([[b[a][1] for a in range(3)] for b in boxes], 0)
     print('scene box', lo, hi)

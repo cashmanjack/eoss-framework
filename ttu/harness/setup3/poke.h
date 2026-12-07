@@ -17,22 +17,6 @@ struct PokeWord { unsigned long long off; int32_t val; };
 enum { POKE_TREE = 0, POKE_DAG = 1, POKE_CYCLE = 2, POKE_BAD = -1 };
 static const size_t POKE_MAX = 8;
 
-static inline bool poke_parse(const std::string &text, std::vector<PokeWord> &out, std::string &err) {
-    std::istringstream in(text); std::string line; out.clear();
-    while (std::getline(in, line)) {
-        if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-        char *e1 = nullptr, *e2 = nullptr; const char *s = line.c_str();
-        const long long off = strtoll(s, &e1, 10); if (e1 == s) { err = "not a number: " + line; return false; }
-        const long long v = strtoll(e1, &e2, 10); if (e2 == e1) { err = "no value: " + line; return false; }
-        while (*e2 == ' ' || *e2 == '\t' || *e2 == '\r') ++e2;
-        if (*e2) { err = "trailing text: " + line; return false; }
-        if (off < 0 || v < INT32_MIN || v > INT32_MAX) { err = "out of range: " + line; return false; }
-        out.push_back({(unsigned long long)off, (int32_t)v});
-    }
-    if (out.empty()) { err = "no pokes"; return false; }
-    return true;
-}
-
 static inline unsigned long long poke_u64(const std::vector<unsigned char> &g, size_t o) { unsigned long long v; memcpy(&v, &g[o], 8); return v; }
 static inline unsigned poke_u32(const std::vector<unsigned char> &g, size_t o) { unsigned v; memcpy(&v, &g[o], 4); return v; }
 static inline int32_t poke_i32(const std::vector<unsigned char> &g, size_t o) { int32_t v; memcpy(&v, &g[o], 4); return v; }
@@ -49,6 +33,52 @@ static inline bool poke_header(const std::vector<unsigned char> &g, unsigned lon
     if (g.size() < 0x100) { err = "image too short"; return false; }
     root = poke_u64(g, 0x20); nn = poke_u32(g, 0x58);
     if (!nn || (root & 127) || root + 128ull * nn > g.size()) { err = "header: root or node count does not fit the image"; return false; }
+    return true;
+}
+
+// SYMBOLIC lines (Dag_2, 2026-12-06): OptiX lays the nodes of the SAME scene out differently in every process (F663), so byte offsets from a dump of another process are useless; a node is named by its PATH,
+// the internal child ordinals from the root ("/" = root, "/2/0" = internal child 0 of internal child 2 of the root; same tree shape and boxes in every process). Resolved in the live image:
+//   sym 1c P2 firstchild P1   P2's first internal child := P1's first internal child        (share: a DAG)
+//   sym 1c N node A           N's first internal child := node A (a loop if A is N or an ancestor)
+//   sym 10 P2 base P1         P2's leaf base := P1's leaf base
+// "nint K" may follow a path (the node's internal child count, checked). The text of an ordinary file (offset value) is unchanged.
+static inline bool poke_path(const std::vector<unsigned char> &g, const std::string &p, unsigned long long &off, int &nint, std::string &err) {
+    unsigned long long root; unsigned nn; if (!poke_header(g, root, nn, err)) return false;
+    off = root; size_t i = 0;
+    while (i < p.size()) {
+        if (p[i] != '/') { err = "bad path " + p; return false; } ++i; if (i >= p.size()) break;
+        char *e = nullptr; const long k = strtol(p.c_str() + i, &e, 10); if (e == p.c_str() + i || k < 0) { err = "bad path " + p; return false; } i = e - p.c_str();
+        const int n = poke_nint(g, off); if (k >= n) { err = "path " + p + " leaves the tree"; return false; }
+        const long long first = (long long)off + 128ll * poke_i32(g, off + 0x1c); const long long c = first + 128ll * k;
+        if (c < (long long)root || c + 128 > (long long)(root + 128ull * nn) || ((c - (long long)root) & 127)) { err = "path " + p + " leaves the node region"; return false; }
+        off = (unsigned long long)c;
+    }
+    nint = poke_nint(g, off); return true;
+}
+static inline bool poke_parse(const std::string &text, std::vector<PokeWord> &out, std::string &err, const std::vector<unsigned char> *img = nullptr) {
+    std::istringstream in(text); std::string line; out.clear();
+    while (std::getline(in, line)) {
+        if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+        if (line.compare(0, 4, "sym ") == 0) {
+            if (!img) { err = "symbolic line without an image: " + line; return false; }
+            std::istringstream ls(line); std::string sym, word, a, how, b, kw; ls >> sym >> word >> a >> how >> b; int exp_a = -1; if (ls >> kw) { if (kw != "nint" || !(ls >> exp_a)) { err = "bad line: " + line; return false; } }
+            unsigned long long oa, ob; int na, nb; if (!poke_path(*img, a, oa, na, err) || !poke_path(*img, b, ob, nb, err)) return false;
+            if (exp_a >= 0 && na != exp_a) { err = "node " + a + " has " + std::to_string(na) + " internal children, expected " + std::to_string(exp_a); return false; }
+            if (word == "1c" && how == "firstchild") { const long long f = (long long)ob + 128ll * poke_i32(*img, ob + 0x1c); out.push_back({oa + 0x1c, (int32_t)((f - (long long)oa) / 128)}); }
+            else if (word == "1c" && how == "node") out.push_back({oa + 0x1c, (int32_t)(((long long)ob - (long long)oa) / 128)});
+            else if (word == "10" && how == "base") out.push_back({oa + 0x10, poke_i32(*img, ob + 0x10)});
+            else { err = "bad symbolic line: " + line; return false; }
+            continue;
+        }
+        char *e1 = nullptr, *e2 = nullptr; const char *s = line.c_str();
+        const long long off = strtoll(s, &e1, 10); if (e1 == s) { err = "not a number: " + line; return false; }
+        const long long v = strtoll(e1, &e2, 10); if (e2 == e1) { err = "no value: " + line; return false; }
+        while (*e2 == ' ' || *e2 == '\t' || *e2 == '\r') ++e2;
+        if (*e2) { err = "trailing text: " + line; return false; }
+        if (off < 0 || v < INT32_MIN || v > INT32_MAX) { err = "out of range: " + line; return false; }
+        out.push_back({(unsigned long long)off, (int32_t)v});
+    }
+    if (out.empty()) { err = "no pokes"; return false; }
     return true;
 }
 
@@ -108,14 +138,14 @@ static inline size_t poke_shared_bases(const std::vector<unsigned char> &g) {
 }
 
 // the whole decision for a poke file text: parse, check, apply to a copy, classify before and after; returns true if the edit may be written (cycles are refused). `after` receives the edited image.
-static inline bool poke_plan(const std::string &text, const std::vector<unsigned char> &gas, std::vector<unsigned char> &after, std::string &report, std::string &err) {
-    std::vector<PokeWord> p; if (!poke_parse(text, p, err) || !poke_check(p, gas, err)) return false;
+static inline bool poke_plan(const std::string &text, const std::vector<unsigned char> &gas, std::vector<unsigned char> &after, std::string &report, std::string &err, bool allow_cycle = false) {
+    std::vector<PokeWord> p; if (!poke_parse(text, p, err, &gas) || !poke_check(p, gas, err)) return false;
     size_t r0, t0, r1, t1; std::string e0, e1;
     const int c0 = poke_graph(gas, r0, t0, e0); if (c0 != POKE_TREE) { err = "the OptiX tree is not a tree before the edit (" + e0 + ")"; return false; }
     after = gas; poke_apply(after, p);
     const int c1 = poke_graph(after, r1, t1, e1); const char *nm[] = {"tree", "dag", "cycle"};
     report = "poke: " + std::to_string(p.size()) + " words; before: tree, " + std::to_string(r0) + " nodes; after: " + (c1 >= 0 ? nm[c1] : "malformed") + ", " + std::to_string(r1) + " nodes reached, " + std::to_string(t1) + " reached twice, leaf bases shared by two or more nodes " + std::to_string(poke_shared_bases(after));
-    if (c1 == POKE_CYCLE) { err = "this edit makes a cycle: REFUSED (no override in this build; needs Jack's go after ECN has replied)"; return false; }
+    if (c1 == POKE_CYCLE && !allow_cycle) { err = "this edit makes a cycle: REFUSED (no override in this build; needs Jack's go after ECN has replied)"; return false; }
     if (c1 == POKE_BAD) { err = "this edit leaves a malformed structure (" + e1 + ")"; return false; }
     return true;
 }
