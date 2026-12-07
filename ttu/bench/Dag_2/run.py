@@ -57,5 +57,65 @@ def s1run(label, rayfile, poke, resume, timeout=30, dump=None):
     p = subprocess.run([C.VENV, WRAP, wbin(1), 'file:' + rayfile, 'zero', out] + sargs(ex), capture_output=True, text=True, env=env, timeout=timeout + 60)
     return p, out, time.time() - t
 
-if __name__ == "__main__":
-    {"build": build}[sys.argv[1]]()
+
+
+KINDS = ('share2', 'share', 'share_leaf', 'base_internal', 'cycle_self', 'cycle_parent', 'cycle_root')
+
+
+def poke(kind): return '%s/pk_%s.txt.sym' % (TOP, kind)
+def rays(kind): return '%s/rays_%s.bin' % (os.path.join(RAW, 'pred'), kind)
+
+
+def prep():
+    """single ray tiles (32 identical lanes) per edit: a miss ray, and one ray the CPU models say is affected (share: largest A vs C gap; cycle: a looping ray)"""
+    miss = np.tile(np.array([-1, 5, 5, 0, 1, 0, 0, 1e16], '<f4'), (32, 1)); miss.tofile(TOP + '/rays_miss.bin')
+    for kind in KINDS:
+        j = json.load(open(os.path.join(RAW, 'pred', 'pred_%s.json' % kind))); rr = np.fromfile(rays(kind), '<f4').reshape(-1, 8)
+        if kind.startswith('cycle'): ok = [i for i, r in enumerate(j['rows']) if r['A']['status'] == 'cap']; i = ok[0]
+        elif kind in ('share_leaf', 'base_internal'): i = next(i for i, r in enumerate(j['rows']) if r['cat'] == 'edited_only' and (not r['A']['same_as_control'] or kind == 'base_internal'))
+        else: i = max(range(len(j['rows'])), key=lambda i: abs(j['rows'][i]['A']['offered'] - j['rows'][i]['C']['offered']) + abs(j['rows'][i]['control']['offered'] - j['rows'][i]['A']['offered']))
+        np.tile(rr[i], (32, 1)).astype('<f4').tofile('%s/rays_one_%s.bin' % (TOP, kind)); print(kind, 'one ray: row', i, j['rows'][i]['cat'], {m: j['rows'][i][m]['offered'] for m in 'ABC'}, 'control', j['rows'][i]['control']['offered'])
+
+
+def cycle_flag(kind): return ['--poke-allow-cycle'] if kind.startswith('cycle') else []
+
+
+def gate():
+    """every stage 0 case of the words build: control (no poke) and each edit with its 32 ray set, its one ray tile and a miss tile; one warp; stage 0 has no TTU instruction"""
+    cases = []
+    def case(rf, poke_f, kind, tag):
+        out = '%s/s0_%s_%s.json' % (RAW, tag, C.stamp())
+        cases.append((wbin(0), ['file:' + rf, 'zero', out] + sargs(['--resume', '4', '--cands', '1'] + (['--poke', poke_f] + cycle_flag(kind) if poke_f else []))))
+    case(rays('share2'), None, 'none', 'ctl'); case(TOP + '/rays_miss.bin', None, 'none', 'ctlmiss')
+    for kind in KINDS:
+        case(rays(kind), poke(kind), kind, kind + '_set'); case('%s/rays_one_%s.bin' % (TOP, kind), poke(kind), kind, kind + '_one'); case(TOP + '/rays_miss.bin', poke(kind), kind, kind + '_miss')
+    n = stagegate.suite(wbin(1), cases, WRAP, env=C.ENV); print('stage 0 passed, %d cases' % n, flush=True)
+
+
+def go(label, rayfile, kind, resume, timeout=30):
+    """one stage 1 launch (kind 'none' = no poke); prints the run.py result; returns (ok, json path)"""
+    pk = None if kind == 'none' else poke(kind)
+    C.idle()
+    out = '%s/%s_%s.json' % (RAW, label, C.stamp()); assert not os.path.exists(out)
+    gasf = '/dev/shm/dag2/gas_%s_%s.bin' % (label, C.stamp())
+    ex = ['--resume', str(resume), '--cands', '1', '--dump-gas', gasf] + (['--poke', pk] + cycle_flag(kind) if pk else [])
+    t = time.time()
+    try:
+        p = subprocess.run([C.VENV, WRAP, wbin(1), 'file:' + rayfile, 'zero', out] + sargs(ex), capture_output=True, text=True, env=dict(C.ENV, TTU_TIMEOUT=str(timeout)), timeout=timeout + 60)
+    except subprocess.TimeoutExpired:
+        print('STOP: wrapper itself timed out'); sys.exit(9)
+    dt = time.time() - t
+    ok = p.returncode == 0 and 'exit 0' in p.stdout and 'ttu_one: no error' in p.stdout and 'cands: no error' in p.stdout
+    print('%-22s kind %-13s exit %d  %.1f s  ok %s | %s' % (label, kind, p.returncode, dt, ok, [l for l in p.stdout.splitlines() if l.startswith(('poke:', 'GPU', 'cands:', 'ttu_one:'))]))
+    if not ok: print(p.stdout[-1500:], p.stderr[-1500:])
+    return ok, out, gasf, p
+
+
+if __name__ == '__main__':
+    a = sys.argv[1]
+    if a == 'build': build()
+    elif a == 'prep': prep()
+    elif a == 'gate': gate()
+    elif a == 'go':
+        ok, out, gasf, p = go(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), int(sys.argv[6]) if len(sys.argv) > 6 else 30)
+        sys.exit(0 if ok else 1)
