@@ -170,3 +170,28 @@ static inline bool poke_plan_leaf(const std::string &text, const std::vector<uns
     report = "poke (leaf mode): " + std::to_string(p.size()) + " words in the triangle block section, node region and header untouched";
     return true;
 }
+
+// WINDOW mode (BVH_7, 2026-12-07, model/predictions_bvh_window_tiling.md): the leaf window words of a node only. Allowed: word +0x14 of a node, only bits 24 to 27 may change (first reference in the first leaf block); the word at +0x24 + 8 s of a node (bytes 4 to 7 of slot s),
+// only for a slot that is a leaf (byte 7 nonzero), only byte 7 may change and the new byte stays nonzero. Child pointers, boxes, +0x10 and +0x18 are never written, so the tree stays a tree. At most POKE_MAX words, 4 byte aligned, each inside the node region.
+static inline bool poke_plan_window(const std::string &text, const std::vector<unsigned char> &gas, std::vector<unsigned char> &after, std::string &report, std::string &err) {
+    std::vector<PokeWord> p; if (text.find("sym ") != std::string::npos) { err = "no symbolic lines in window mode"; return false; }
+    if (!poke_parse(text, p, err, &gas)) return false;
+    unsigned long long root; unsigned nn; if (!poke_header(gas, root, nn, err)) return false;
+    if (p.size() > POKE_MAX) { err = "poke count " + std::to_string(p.size()) + " (1 to " + std::to_string(POKE_MAX) + ")"; return false; }
+    std::set<unsigned long long> seen;
+    for (const PokeWord &w : p) {
+        if (w.off & 3) { err = "misaligned offset " + std::to_string(w.off); return false; }
+        if (w.off < root || w.off + 4 > root + 128ull * nn) { err = "offset outside the node region " + std::to_string(w.off); return false; }
+        if (!seen.insert(w.off).second) { err = "offset twice " + std::to_string(w.off); return false; }
+        const unsigned long long node = root + (w.off - root) / 128 * 128, word = w.off - node; const uint32_t old = poke_u32(gas, w.off), nw = (uint32_t)w.val;
+        if (word == 0x14) { if ((old ^ nw) & ~0x0f000000u) { err = "word +0x14: only bits 24 to 27 may change (offset " + std::to_string(w.off) + ")"; return false; } }
+        else if (word >= 0x24 && word < 0x80 && ((word - 0x24) % 8) == 0) {
+            if ((old ^ nw) & 0x00ffffffu) { err = "slot word: only byte 7 may change (offset " + std::to_string(w.off) + ")"; return false; }
+            if ((old >> 24) == 0 || (nw >> 24) == 0) { err = "slot is not a leaf, or the new byte 7 is zero (offset " + std::to_string(w.off) + ")"; return false; }
+        } else { err = "this word of a node may not be poked in window mode (offset " + std::to_string(w.off) + ")"; return false; }
+    }
+    after = gas; poke_apply(after, p);
+    size_t r1, t1; std::string e1; if (poke_graph(after, r1, t1, e1) != POKE_TREE) { err = "the edit changed the tree structure (" + e1 + ")"; return false; }
+    report = "poke (window mode): " + std::to_string(p.size()) + " words, tree unchanged (" + std::to_string(r1) + " nodes)";
+    return true;
+}
