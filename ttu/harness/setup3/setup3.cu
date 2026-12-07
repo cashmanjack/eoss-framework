@@ -483,7 +483,7 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -523,6 +523,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--optix-rot")) orot = 1;   // HG_1b: trace k uses the ray of launch index (i + k) mod n
         else if (!strcmp(argv[a], "--lclock")) lclock = 1;   // HG_1: build_patch --lclock --slim --remap --loop binary: per lane clock start and end (words 88, 89 and 92, 93 of the record); the JSON warp_clk is [min start, max end] over the 32 lanes
         else if (!strcmp(argv[a], "--blockrays")) blockrays = 1;
+        else if (!strcmp(argv[a], "--optix-clear")) optix_clear = true;   // F722: fill the OptiX output (32 bytes per ray) with 0x77 before every timed OptiX launch, as the quick loop does for ours
+        else if (!strcmp(argv[a], "--noclear")) noclear = true;   // --quick: fill the output with 0x77 before the first launch only (F722: the fill before every timed launch leaves 16 MB of dirty L2 lines)
+        else if (!strcmp(argv[a], "--ray32")) ray32 = true;   // build_patch --ray32 binary (F722): compact ray array, 32 bytes per ray at byte 0x200 of the input (OptiX's own ray layout); words 0..95 of record 0 stay the lane invariant constants
         else if (!strcmp(argv[a], "--outer") && a + 1 < argc) outer = atoi(argv[++a]);   // build_patch --outer R binary: R records per lane (ray k G W 32 + lane of round k); needs --blockrays
         else if (!strcmp(argv[a], "--quick")) quick = 1;
         else if (!strcmp(argv[a], "--coal")) coal = 1;   // build_patch --coal binary: one 16 byte record per ray at out + 16 x (record index): words R3, R44, R45, rounds left
@@ -873,6 +876,7 @@ int main(int argc, char **argv)
         }
         for (int k = 0; k < optix_repeat; ++k) {
             if (ofn && ofb) { flush_read<<<NSM * 8, 256>>>(ofb, ofn, osink); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
+            if (optix_clear) CK(cudaMemset((void *)prm.out, 0x77, NR * sizeof(RefOut)));
             CK(cudaEventRecord(a0)); OX(optixLaunch(pipe, 0, dprm, sizeof prm, &sbt, NR, 1, 1)); CK(cudaEventRecord(a1));
             CK(cudaEventSynchronize(a1)); float ms; CK(cudaEventElapsedTime(&ms, a0, a1)); optix_ms.push_back(ms);
             if (oclk) { std::vector<unsigned long long> c(8 * (size_t)NR); CK(cudaMemcpy(c.data(), prm.clk, c.size() * 8, cudaMemcpyDeviceToHost)); oclk_runs.push_back(c); }
@@ -1211,8 +1215,13 @@ int main(int argc, char **argv)
     }
     uint2 *dwlist = nullptr; if (!wlist.empty()) { CK(cudaMalloc((void **)&dwlist, wlist.size() * 8)); CK(cudaMemcpy(dwlist, wlist.data(), wlist.size() * 8, cudaMemcpyHostToDevice)); }
     unsigned *din, *dout, *sink; uint4 *fbuf = nullptr; size_t fn = (size_t)(flush_mb * 1048576.0) / sizeof(uint4);
-    CK(cudaMalloc((void **)&din, in.size() * 4)); CK(cudaMalloc((void **)&dout, out.size() * 4)); CK(cudaMalloc((void **)&sink, 4));
-    CK(cudaMemcpy(din, in.data(), in.size() * 4, cudaMemcpyHostToDevice));
+    std::vector<unsigned> cin;   // --ray32: constants (record 0, words 0..95) then one 32 byte ray per record from word 128 (ray words = slots 8..15 of each record)
+    if (ray32) { if (!slim || !outer || N > 128) { fprintf(stderr, "--ray32: needs --slim and --outer (build_patch --ray32)\n"); return 2; }
+        cin.assign(128 + TOTAL * 8, 0); memcpy(cin.data(), in.data(), N * 4);
+        for (size_t i = 0; i < TOTAL; ++i) memcpy(&cin[128 + i * 8], &in[i * N + 8], 32); }
+    const std::vector<unsigned> &up = ray32 ? cin : in;
+    CK(cudaMalloc((void **)&din, up.size() * 4)); CK(cudaMalloc((void **)&dout, out.size() * 4)); CK(cudaMalloc((void **)&sink, 4));
+    CK(cudaMemcpy(din, up.data(), up.size() * 4, cudaMemcpyHostToDevice));
     if (fn) { CK(cudaMalloc((void **)&fbuf, fn * sizeof(uint4))); CK(cudaMemset(fbuf, 1, fn * sizeof(uint4))); }
     uint4 *tbig = nullptr; if (tlbpages) CK(cudaMalloc((void **)&tbig, tlbpages * (2u << 20)));
 
@@ -1270,7 +1279,7 @@ int main(int argc, char **argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     for (int it = 0; it < repeat && e == cudaSuccess; ++it) {
-        if (quick) CK(cudaMemset(dout, 0x77, out.size() * 4)); else CK(cudaMemcpy(dout, out.data(), out.size() * 4, cudaMemcpyHostToDevice));
+        if (quick) { if (it == 0 || it == repeat - 1 || !noclear) CK(cudaMemset(dout, 0x77, out.size() * 4)); } else CK(cudaMemcpy(dout, out.data(), out.size() * 4, cudaMemcpyHostToDevice));
         if (fn) { flush_read<<<NSM * 8, 256>>>(fbuf, fn, sink); CK(cudaGetLastError()); }
         if (tlbpages) { tlb_touch<<<NSM, 256>>>(tbig, tlbpages, sink); CK(cudaGetLastError()); }
         if (tcarve >= 0 && it == 0) CK(cudaFuncSetAttribute(ttu_one, cudaFuncAttributePreferredSharedMemoryCarveout, tcarve));
