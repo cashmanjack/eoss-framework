@@ -1,4 +1,5 @@
-"""Omm_2 (predictions: model/predictions_omm_triton.md, part 2): session behavior on opacity micromap GAS with our own checked loop kernel (light `new` build of TPCFast_1, OptiX group copy, unchanged; NO new TTU sequence type).
+"""OMM4=1 (with OMM2_TOP=/dev/shm/omm4): 4 state micromaps (model/predictions_omm4.md), setup3 --omm4; everything else as the 2 state run (F700).
+Omm_2 (predictions: model/predictions_omm_triton.md, part 2): session behavior on opacity micromap GAS with our own checked loop kernel (light `new` build of TPCFast_1, OptiX group copy, unchanged; NO new TTU sequence type).
 setup3's new host option --omm L (host code only) builds a 2 state micromap array (unknown = opaque) on the soup GAS; the OptiX reference of setup3 uses the same GAS (geometry flag DISABLE_ANYHIT via --gopaque, pipeline flag allowOpacityMicromaps).
 RTX 6000 Ada, GPU 1. Stage gate before stage 1; every ray of the last launch compared with OptiX (hit, primitive, t). Smallest launch first: one block, coherent hit / hole / miss rays, then random rays, then 35 SMs.
 
@@ -64,7 +65,7 @@ def rays():
 
 
 def args(scene, omm, sms, repeat):
-    return ['--scene', scene, '--warps', str(W), '--blockrays', '--slim', '--loop', '--blocks', str(NB), '--repeat', str(repeat), '--quick', '--sms', '0,0', '--sm-set', sms, '--coal', '--outer', str(R), '--gopaque'] + (['--omm', str(omm)] if omm else [])
+    return ['--scene', scene, '--warps', str(W), '--blockrays', '--slim', '--loop', '--blocks', str(NB), '--repeat', str(repeat), '--quick', '--sms', '0,0', '--sm-set', sms, '--coal', '--outer', str(R), '--gopaque'] + ((['--omm', str(omm)] + (['--omm4'] if os.environ.get('OMM4') else [])) if omm else [])
 
 
 def smset(n): return ','.join(str(2 * b) for b in range(n))

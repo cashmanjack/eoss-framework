@@ -483,7 +483,7 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -492,6 +492,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--poke") && a + 1 < argc) poke_file = argv[++a];
         else if (!strcmp(argv[a], "--poke-allow-cycle")) poke_cycle_ok = true;   // Dag_2 step 4 only (Jack 2026-12-06: ECN told and fine): lifts the cycle refusal of --poke; the stage gate and run.py rules still apply
+        else if (!strcmp(argv[a], "--omm4")) omm4 = true;   // with --omm L: 4 state micromap array (straddling micro triangles become unknown, hints alternate), geometry still DISABLE_ANYHIT (--gopaque)
         else if (!strcmp(argv[a], "--ommflag")) omm_flag = 1;   // pipeline flag allowOpacityMicromaps only, no micromap array (which of the two changes the traversal setup word c3_34?)
         else if (!strcmp(argv[a], "--omm") && a + 1 < argc) omm_level = atoi(argv[++a]);   // 2 state opacity micromap array at this subdivision level (1 to 8) on the triangle scene; use with --gopaque (no any hit)
         else if (!strcmp(argv[a], "--aabb")) aabb = true;
@@ -591,27 +592,29 @@ int main(int argc, char **argv)
         bi.triangleArray.vertexBuffers = &dverts[g]; bi.triangleArray.flags = &gflags; bi.triangleArray.numSbtRecords = 1;
         if (omm_level > 0 && !aabb) {
             if (!omm_bary || omm_level > 8 || ng != 1) { fprintf(stderr, "--omm L (1..8): one build input, and omm_bary.cpp linked in\n"); return 2; }
-            const int L = omm_level; const float radii[4] = {0.15f, 0.25f, 0.35f, 0.45f}; const unsigned nmicro = 1u << (2 * L); const size_t raw = std::max<size_t>(1, (nmicro + 7) / 8), stride = (raw + 127) / 128 * 128;
+            const int L = omm_level; const float radii[4] = {0.15f, 0.25f, 0.35f, 0.45f}; const unsigned nmicro = 1u << (2 * L); const size_t raw = std::max<size_t>(1, omm4 ? (nmicro + 3) / 4 : (nmicro + 7) / 8), stride = (raw + 127) / 128 * 128;
             std::vector<unsigned char> data(4 * stride, 0); std::vector<OptixOpacityMicromapDesc> desc(4); double unk[4];
             for (int p = 0; p < 4; ++p) {
                 unsigned nu = 0;
                 for (unsigned t = 0; t < nmicro; ++t) {
                     float bb[6]; omm_bary(t, (unsigned)L, bb); const float2 vv[3] = {{bb[0], bb[1]}, {bb[2], bb[3]}, {bb[4], bb[5]}};
-                    const int c = omm_classify(1.0 / 3, 1.0 / 3, radii[p], vv); nu += c == 2; const unsigned stt = c == 0 ? 0 : 1; data[p * stride + t / 8] |= (unsigned char)(stt << (t % 8));
+                    const int c = omm_classify(1.0 / 3, 1.0 / 3, radii[p], vv); nu += c == 2;
+                    if (omm4) { const unsigned s4 = c == 0 ? 0u : c == 1 ? 1u : ((t & 1) ? 2u : 3u); data[p * stride + t / 4] |= (unsigned char)(s4 << (2 * (t % 4))); }   // 4 state: 0 transparent, 1 opaque, 2 unknown transparent, 3 unknown opaque (straddling micro triangles alternate 3, 2 by index)
+                    else { const unsigned stt = c == 0 ? 0 : 1; data[p * stride + t / 8] |= (unsigned char)(stt << (t % 8)); }
                 }
-                unk[p] = (double)nu / nmicro; desc[p].byteOffset = (unsigned)(p * stride); desc[p].subdivisionLevel = (unsigned short)L; desc[p].format = (unsigned short)OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE;
+                unk[p] = (double)nu / nmicro; desc[p].byteOffset = (unsigned)(p * stride); desc[p].subdivisionLevel = (unsigned short)L; desc[p].format = (unsigned short)(omm4 ? OPTIX_OPACITY_MICROMAP_FORMAT_4_STATE : OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE);
             }
-            printf("omm level %d: 2 state, unknown (kept opaque) fraction per pattern %.4f %.4f %.4f %.4f\n", L, unk[0], unk[1], unk[2], unk[3]);
+            printf("omm level %d: %s, unknown fraction per pattern %.4f %.4f %.4f %.4f\n", L, omm4 ? "4 state (unknown: 3 opaque hint on even micro triangles, 2 transparent hint on odd)" : "2 state (kept opaque)", unk[0], unk[1], unk[2], unk[3]);
             CUdeviceptr din, ddesc, dtmp, domm, didx; CK(cudaMalloc((void **)&din, data.size())); CK(cudaMemcpy((void *)din, data.data(), data.size(), cudaMemcpyHostToDevice));
             CK(cudaMalloc((void **)&ddesc, 4 * sizeof(OptixOpacityMicromapDesc))); CK(cudaMemcpy((void *)ddesc, desc.data(), 4 * sizeof(OptixOpacityMicromapDesc), cudaMemcpyHostToDevice));
-            static OptixOpacityMicromapHistogramEntry he; he = {4, (unsigned)L, OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE};
+            static OptixOpacityMicromapHistogramEntry he; he = {4, (unsigned)L, omm4 ? OPTIX_OPACITY_MICROMAP_FORMAT_4_STATE : OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE};
             OptixOpacityMicromapArrayBuildInput mi{}; mi.flags = OPTIX_OPACITY_MICROMAP_FLAG_PREFER_FAST_TRACE; mi.inputBuffer = din; mi.perMicromapDescBuffer = ddesc; mi.perMicromapDescStrideInBytes = 0; mi.numMicromapHistogramEntries = 1; mi.micromapHistogramEntries = &he;
             OptixMicromapBufferSizes ms{}; OX(optixOpacityMicromapArrayComputeMemoryUsage(ctx, &mi, &ms));
             CK(cudaMalloc((void **)&domm, ms.outputSizeInBytes)); CK(cudaMalloc((void **)&dtmp, std::max<size_t>(ms.tempSizeInBytes, 16)));
             OptixMicromapBuffers mb{}; mb.output = domm; mb.outputSizeInBytes = ms.outputSizeInBytes; mb.temp = dtmp; mb.tempSizeInBytes = ms.tempSizeInBytes;
             OX(optixOpacityMicromapArrayBuild(ctx, 0, &mi, &mb)); CK(cudaDeviceSynchronize());
             const size_t NT = v.size(); std::vector<int> idx(NT); for (size_t i = 0; i < NT; ++i) idx[i] = (int)(i & 3); CK(cudaMalloc((void **)&didx, NT * 4)); CK(cudaMemcpy((void *)didx, idx.data(), NT * 4, cudaMemcpyHostToDevice));
-            static OptixOpacityMicromapUsageCount uc; uc = {}; uc.count = (unsigned)NT; uc.subdivisionLevel = (unsigned)L; uc.format = OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE;
+            static OptixOpacityMicromapUsageCount uc; uc = {}; uc.count = (unsigned)NT; uc.subdivisionLevel = (unsigned)L; uc.format = omm4 ? OPTIX_OPACITY_MICROMAP_FORMAT_4_STATE : OPTIX_OPACITY_MICROMAP_FORMAT_2_STATE;
             OptixBuildInputOpacityMicromap &om = bi.triangleArray.opacityMicromap; om.indexingMode = OPTIX_OPACITY_MICROMAP_ARRAY_INDEXING_MODE_INDEXED; om.opacityMicromapArray = domm; om.indexBuffer = didx; om.indexSizeInBytes = 4; om.indexStrideInBytes = 0; om.indexOffset = 0;
             om.numMicromapUsageCounts = 1; om.micromapUsageCounts = &uc;
         }
