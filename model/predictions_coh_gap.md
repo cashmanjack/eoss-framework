@@ -9,3 +9,11 @@ Plan: (1) ncu on OptiX's launch (--no-ttu) and on ours: grid, block, registers, 
 - C5. OptiX's l1tex and L2 sector counts per ray are within 30 percent of ours after C2; the rest is the unit's own work per session (what OptiX keeps between sessions, like node and root words in registers or L1), which I test by comparing L2 sectors per ray for the BVH side. (45 percent)
 - C6. Goal reached (every coherent cell within 1.10 of OptiX, exact): 25 percent. Exactness (0 wrong in every launch): 90 percent.
 Rule: if C2 fails (compact layout under 15 percent gain), the cause is on the unit side and I stop to report before changing the session code.
+
+## Addendum (2026-12-07, written after finding the cause of C2, before the next runs)
+Found (ncu, F722 draft): the light kernel's ray words were 16 separate 32 bit loads (plus 4 reloads) per ray, 384 bytes apart per lane: 21 load requests and 641 L1 sectors per warp and round against OptiX's 14 requests and 262 sectors. New build option --ray32 (compact 32 byte rays like OptiX, 64 bit loads): chldR. 100k cam: 0.114 against OptiX 0.105 ms (was 0.202), exact on all 1,017,856 rays. After the full matrix: random rays 1.00, 1.05, 1.06 of OptiX; coherent 1.10 (100k), 1.19 (1M), 1.24 (8M).
+Next, for the remaining coherent gap on 1M and 8M (cam, G142):
+- D1. Fixed launch cost: the ratio falls toward 1 when the same kernel launches twice the rays (R 28 instead of 14, OptiX launching the same 2,035,712 rays): 8M cam ratio below 1.15. (50 percent)
+- D2. Warps per SM (W 8, 12 against 16, rounds adjusted) change the ratio by under 5 percent. (65 percent)
+- D3. Blocked ray order (P, OptiX's launch order) changes it by under 5 percent. (75 percent)
+- D4. Goal (all six cells within 1.10) reached after these: 25 percent.
