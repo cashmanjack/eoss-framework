@@ -73,6 +73,7 @@ template <class T> static T *dalloc_lo32(size_t n)   // device buffer that does 
     fprintf(stderr, "no allocation inside one 4 GB window\n"); exit(2);
 }
 
+#include "rtnn_reorder.h"
 #include "rtnn_e2e.h"
 
 // Arkade rehost (2026-12-06): the K nearest within r among the stored candidates, one query per thread (heap = the replace the largest rule of Arkade's intersection program; local arrays).
@@ -144,6 +145,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--topk") && a + 1 < argc) topk_k = atoi(argv[++a]);   // after ttu_one each launch: a plain CUDA kernel picks the K smallest distances (d2 < r2) per query from the stored ids (Arkade rehost, ark_topk); device buffer; ttu_ms then covers both launches
         else if (!strcmp(argv[a], "--topk-out") && a + 1 < argc) topk_out = argv[++a];   // per query K ids (int32, -1 empty) then, after all queries, K squared distances (float32, FLT_MAX empty), new file
         else if (!strcmp(argv[a], "--sustain") && a + 1 < argc) sustain_s = atof(argv[++a]);   // after the --repeat launches: the same launch again, back to back, for S seconds (Energy_2: power and clock under load); CLOCK_MONOTONIC window and launch count in the json
+        else if (!strcmp(argv[a], "--reorder") && a + 1 < argc) { g_reorder = argv[++a]; if (g_reorder != "orig" && g_reorder != "slot" && g_reorder != "dense" && g_reorder != "near" && g_reorder != "rev") { fprintf(stderr, "--reorder orig|slot|dense|near|rev\n"); return 2; } }   // slot order of every GAS after its build (rtnn_reorder.h, F667): slot = same slot order in the BFS layout (control), dense = most points first, near = nearest the data centre first
         else if (!strcmp(argv[a], "--e2e") && a + 1 < argc) e2e_reps = atoi(argv[++a]);   // whole growing radius kNN search, REPS times in this process (rtnn_e2e.h)
         else if (!strcmp(argv[a], "--e2e-q") && a + 1 < argc) e2e_q = argv[++a];
         else if (!strcmp(argv[a], "--e2e-lists") && a + 1 < argc) e2e_lists = argv[++a];
@@ -220,6 +222,8 @@ int main(int argc, char **argv)
         CK(cudaMemcpy((void *)gas, b.data(), b.size(), cudaMemcpyHostToDevice));
         fprintf(stderr, "RTNN_LEAF_KEEP %g: %u nodes, %zu of %zu leaf slots kept\n", keep, nn, kept, nleaf);
     }
+    if (!reorder_gas_dev((unsigned long long)gas)) return 2;
+    if (g_reorder != "orig") printf("reorder %s: tree rewritten in %.2f ms\n", g_reorder.c_str(), g_reorder_ms);
     OptixModuleCompileOptions mo{}; OptixPipelineCompileOptions po{};
     po.traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_SINGLE_GAS; po.numPayloadValues = 1; po.numAttributeValues = 2; po.pipelineLaunchParamsVariableName = "params";
     po.usesPrimitiveTypeFlags = OPTIX_PRIMITIVE_TYPE_FLAGS_CUSTOM;
