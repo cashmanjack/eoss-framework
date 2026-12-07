@@ -28,12 +28,14 @@ def main():
     if '--ncu' in extra:
         i = extra.index('--ncu'); metrics = extra[i + 1]; del extra[i:i + 2]
         j = extra.index('--ncu-out'); csv = extra[j + 1]; del extra[j:j + 2]
-        skip = []
+        skip = []; kfilter = 'ttu_one'
+        if '--ncu-kernel' in extra:   # profile another kernel (regex), e.g. OptiX's launch with --no-ttu (F722)
+            i2 = extra.index('--ncu-kernel'); kfilter = 'regex:' + extra[i2 + 1]; del extra[i2:i2 + 2]
         if '--ncu-instances' in extra:   # per unit values (e.g. one L1 per SM) instead of only the sum
             extra.remove('--ncu-instances'); skip += ['--print-metric-instances', 'values']
         if '--ncu-skip' in extra:   # profile only after the first K ttu_one launches (e.g. pass 0 of --passes 2)
             k = extra.index('--ncu-skip'); skip = ['--launch-skip', str(int(extra[k + 1]))]; del extra[k:k + 2]
-        ncu = [os.path.join(os.environ['CUDA_HOME'], 'bin', 'ncu') if os.environ.get('CUDA_HOME') else os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', 'ttu_one',
+        ncu = [os.path.join(os.environ['CUDA_HOME'], 'bin', 'ncu') if os.environ.get('CUDA_HOME') else os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', kfilter,
                '--cache-control', 'none', '--clock-control', 'none', '--metrics', metrics, '--csv', '--page', 'raw',
                '--log-file', csv] + skip
     sha = hashlib.sha256(open(binp, 'rb').read()).hexdigest()
