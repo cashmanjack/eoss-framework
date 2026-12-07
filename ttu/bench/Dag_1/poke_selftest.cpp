@@ -8,7 +8,7 @@ static std::string slurp(const char *p) { std::ifstream f(p, std::ios::binary); 
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: DUMP POKES [OUT]\n"); return 2; }
     const std::string d = slurp(argv[1]); std::vector<unsigned char> g(d.begin(), d.end()), after; std::string rep, err;
-    const bool ok = poke_plan(slurp(argv[2]), g, after, rep, err);
+    const bool ok = poke_plan(slurp(argv[2]), g, after, rep, err, getenv("POKE_ALLOW_CYCLE") != nullptr);
     if (!rep.empty()) printf("%s\n", rep.c_str());
     if (!ok) { fprintf(stderr, "REFUSED: %s\n", err.c_str()); return 3; }
     if (argc > 3) { FILE *f = fopen(argv[3], "wbx"); if (!f) { fprintf(stderr, "cannot create %s\n", argv[3]); return 2; } fwrite(after.data(), 1, after.size(), f); fclose(f); }

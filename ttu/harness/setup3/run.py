@@ -56,7 +56,8 @@ def main():
     GPU = cfg.index
     env = cfg.env(dict(os.environ, **({'CUDA_INJECTION64_PATH': inject} if inject else {})))
     ptx = os.path.join(os.path.dirname(binp), 'setup3_dev.ptx')
-    cmd = ['timeout', '-k', '2', '30'] + ncu + [binp, ptx, os.path.join(os.path.dirname(binp), 'words.txt'), rays, fill, out] + extra
+    # TTU_TIMEOUT can only SHORTEN the 30 s (Dag_2 cycle runs: 10 s)
+    cmd = ['timeout', '-k', '2', str(min(30, int(os.environ.get('TTU_TIMEOUT', '30'))))] + ncu + [binp, ptx, os.path.join(os.path.dirname(binp), 'words.txt'), rays, fill, out] + extra
     if cfg.placement_table and '--smtable' not in extra: cmd += ['--smtable', cfg.placement_table]   # measured block to SM table (GPUs where the Ada rule does not hold)
     print('sha256', sha)
     r = subprocess.run(cmd, env=env)
