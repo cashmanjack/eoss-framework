@@ -32,3 +32,23 @@ The sort writes 4 byte ray indices; each lane reads its index and then its ray f
 - Best: 16 bits (2 passes). Against the 15 bit key F688 already used, nothing is gained; against a full 30 bit key it saves 0.24 ms (6 to 7 percent).
 - The trace stops improving at about 15 bits; 12 bits costs 1.5 percent (hits[idx]) or 4 percent (sorted output) of trace.
 - Scored: Q1, Q3, Q4 held; Q2 missed (12 bits is less than 5 percent worse).
+
+## Task 3: origin plus direction keys, indexed, soup (sort width = key width; mo:16 is the 3D reference)
+b = origin bits per axis, k = octahedral bits per axis. "Below origin" = direction in the low bits of the key (origin major), "above origin" = direction in the high bits.
+
+| key | bits | keygen | sort | hits[idx]: trace / total | sorted output: trace / total |
+|---|---|---|---|---|---|
+| 3D origin (mo:16) | 16 | 0.34 | 0.27 | 2.90 / 3.51 | 2.40 / 2.99 |
+| octant below origin b=4 | 15 | 0.34 | 0.27 | 2.88 / 3.49 | 2.42 / 3.00 |
+| octahedral k=2 below origin b=4 | 16 | 0.34 | 0.27 | 2.88 / 3.49 | 2.41 / 3.00 |
+| octahedral k=4 below origin b=4 | 20 | 0.34 | 0.38 | 2.87 / 3.60 | 2.41 / 3.11 |
+| octahedral k=4 below origin b=5 | 23 | 0.34 | 0.39 | 2.89 / 3.62 | 2.38 / 3.09 |
+| octahedral k=3 below origin b=6 | 24 | 0.34 | 0.39 | 2.84 / 3.57 | 2.40 / 3.10 |
+| octant above origin (b=3 to 7) | 12 to 24 | 0.33 | 0.26 to 0.39 | 5.32 to 5.39 / 5.95 to 6.05 | 4.07 to 4.17 / 4.69 to 4.78 |
+| octahedral, direction major | 16 to 24 | 0.32 | 0.27 to 0.39 | 7.30 to 12.81 / 7.90 to 13.51 | 5.90 to 11.53 / 6.48 to 12.23 |
+| octahedral, five way interleave | 16 to 24 | 0.33 | 0.27 to 0.39 | 3.89 to 4.37 / 4.51 to 5.09 | 2.71 to 4.29 / 3.41 to 4.97 |
+(3 processes for the 3D, b=4 octant, k=2 and k=4 b=4/5 rows, mo:16 6; the other rows are single processes.)
+
+- No origin plus direction key is faster than the 3D key by more than noise end to end (3.49 against 3.51; sorted output 3.00 against 2.99). The best trace gain is 2 percent and costs a third radix pass.
+- Putting direction above the origin is far worse (2 to 4.5 times the trace).
+- Scored: R1 to R4 held.
