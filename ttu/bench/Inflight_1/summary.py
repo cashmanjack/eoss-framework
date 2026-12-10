@@ -2,8 +2,10 @@
 import glob, json, statistics as st
 RAW = '/dev/shm/f727/raw'
 def load(k):
-    best = max(glob.glob(RAW + '/%s_sweep_*.jsonl' % k), key=lambda f: (sum(1 for _ in open(f)), f))
+    best = max(glob.glob(RAW + ('/%s_sweep_%s_*.jsonl' % (k, SC) if SC else '/%s_sweep_2*.jsonl' % k)), key=lambda f: (sum(1 for _ in open(f)), f))
     return best, [json.loads(l) for l in open(best)]
+import sys
+SC = sys.argv[1] if len(sys.argv) > 1 else None
 for k in ('steady', 'one'):
     f, rows = load(k); print(k, f, len(rows), 'rows')
     print('  W |  1 SM thr  round/lat | TPC pair thr  lat | two TPCs thr  lat | pair/1SM two/1SM')
