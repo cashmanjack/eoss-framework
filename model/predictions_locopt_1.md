@@ -11,3 +11,15 @@ Predictions (confidence):
 - P3 (0.65): origin containing start nodes also give at least one wrong ray out of 32 or of a larger set (overlapping soup boxes tie at entry distance tmin, and the lower slot is skipped).
 - P4 (0.9): root and root with the bit are exact; without the bit, only rays whose hit lies under the start node are right.
 - Kill rule: any wrong ray with the bit set stops Task 1 (no grid, no Task 1(b)).
+
+## Task 2: TPC pinned, slab ordered scheduling (written after the stage 0 gate, before any stage 1 run of these kernels)
+Rays: 7,574,432 (soup 8,000,000, GAS 382 MB) and 7,728,000 (soup 32,000,000, GAS 1.52 GB) random hit rays, 16 bit origin Morton, exact against OptiX.
+Arms: indirect (one ray per lane, indc and seqc, 4 and 16 warps), gathered Morton in hardware block order (basec), and a 108 or 430 round kernel whose ray order is a static schedule applied in the gather:
+flat (blocks spread over the sorted array), pinned with K = 1, 8, 32 slabs (one contiguous chunk per TPC per slab, its two SMs alternating warps). Load is balanced only statically (no queue, no stealing).
+Known for comparison (F695, 8,000,000): end to end 2.58 ms (indirect sorted hits, 4 warps), trace of gathered sorted rays 1.74 ms.
+
+Predictions (confidence):
+- T1 (0.6): pinned K=1 trace is within 0.95 to 1.10 times the speed of flat on both scenes: sibling sharing of L1 is a small effect for rays sorted by origin only.
+- T2 (0.65): slabs add less than 10 percent on 8,000,000 and less than 25 percent on 32,000,000 (L2 hit rate up, DRAM bytes down on 32,000,000).
+- T3 (0.7): no scheduled arm beats the best existing arm (indirect or gathered Morton) end to end by more than 5 percent on 8,000,000.
+- T4 (0.55): the multi round kernel in flat order is 0 to 20 percent slower in trace than the one ray per lane gathered kernel (every lane waits for its warp each round, no refill of blocks).
