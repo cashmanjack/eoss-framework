@@ -28,7 +28,7 @@ def named(kind):
 
 def warp_env(kind, rays):
     e = {'MOPT_ARMS': 'S:w1' if kind in LB.ROUNDS else 'words', 'MOPT_RAYS': rays, 'MOPT_W': str(LB.ROUNDS[kind][0]) if kind in LB.ROUNDS else '1', 'MOPT_REPS': '0'}
-    if kind in LB.ROUNDS: e['LOC_R'] = str(rounds(kind))
+    if kind in LB.ROUNDS: e['LOC_R'] = str(rounds(kind)); e['LOC_NB'] = str(LB.BLOCKS.get(kind, 142))
     return e
 
 
@@ -70,7 +70,8 @@ def full(scene, kind, w, arms, label, reps=None, tail=()):
     sc, rays, ref = SCENES[scene]
     e = {'MOPT_ARMS': ' '.join(arms), 'MOPT_RAYS': rays, 'MOPT_REF': ref, 'MOPT_W': str(w), 'MOPT_REPS': reps if reps is not None else os.environ.get('LOC_REPS', '10')}
     if kind in LB.ROUNDS:
-        assert int(w) == LB.ROUNDS[kind][0]; e['LOC_R'] = str(rounds(kind))
+        assert int(w) == LB.ROUNDS[kind][0]; e['LOC_R'] = str(rounds(kind)); e['LOC_NB'] = str(LB.BLOCKS.get(kind, 142))
+    if os.environ.get('LOC_REPACK'): e['LOC_REPACK'] = os.environ['LOC_REPACK']
     return go(kind, sc, label, e, tail)
 
 

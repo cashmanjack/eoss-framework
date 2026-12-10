@@ -23,3 +23,11 @@ Predictions (confidence):
 - T2 (0.65): slabs add less than 10 percent on 8,000,000 and less than 25 percent on 32,000,000 (L2 hit rate up, DRAM bytes down on 32,000,000).
 - T3 (0.7): no scheduled arm beats the best existing arm (indirect or gathered Morton) end to end by more than 5 percent on 8,000,000.
 - T4 (0.55): the multi round kernel in flat order is 0 to 20 percent slower in trace than the one ray per lane gathered kernel (every lane waits for its warp each round, no refill of blocks).
+
+## Task 3: depth first repacked GAS, and the sibling prefetcher (before any run on a rewritten tree)
+Repack (repack.h): in place, depth first, [child group][own leaf blocks][subtrees]; shared leaf blocks copied once per node; only +0x10, +0x18, +0x1c change.
+Predictions:
+- R1 (0.8): OptiX on the rewritten tree equals the stored reference of the original tree on every ray, and our kernels equal it too (0 wrong).
+- R2 (0.65): trace time changes by less than 8 percent in either direction for every arm on 8,000,000; on 32,000,000 the repacked tree is 0 to 10 percent faster for gathered sorted rays.
+- R3 (0.7): DRAM bytes read change by less than 10 percent (a ray touches the same 128 byte lines; only their neighbours change).
+- R4 (0.6): the one round kernel on 71 even SMs alone is not available; the 216 round kernel on 71 even SMs is within 0.90 to 1.0 times the speed of 108 rounds on all 142 (the RT unit is per TPC).
