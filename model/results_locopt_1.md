@@ -80,3 +80,23 @@ Control only: the scheduled kernel on 71 blocks (the even SMs, one per TPC, 216 
 Why not built: its two preconditions failed. The chunk pinned order it would follow does not beat the unpinned order (task 2), and the repacked layout it would stream does not beat OptiX's (3a). The pinned runs miss L2 for want of capacity, where a prefetcher adds traffic. This is a decision from the gates, not a measurement of a prefetcher.
 
 Predictions for task 3: R1 held. R2 held in size, missed in sign on 32M (4 to 5 percent slower, not faster). R3 held. R4 missed on 8M (0.80 of the 142 block speed, not 0.90 to 1.0).
+
+## Task 4 (part): heavy clustered Porto, existing kernels (F749). Warp cooperative splitting and the FP16 pre filter were NOT built.
+Workload (b): Porto 1M points, 65,536 queries, radius 4 times F730's: 135.6 neighbors per query on average, at most 2,235; no query capped (cap 4,096). Every query exact against the CPU.
+K=1 plain = the rehosted kernel (one candidate per iteration). Kernel ms, medians of 3 processes x 10 launches:
+
+| kernel | (b) ms | sessions per query | (a) ms (F730, F740, 2026-12-09 session) |
+|---|---|---|---|
+| K=1 plain | 0.680 | 68.5 | 0.145 |
+| K=8, four per iteration, plain | 0.360 | 23.5 | 0.100 |
+| K=8 persistent, 4 warps x 142 | 0.462 | 23.5 | |
+| K=8 persistent, 8 x 142 | 0.354 | 23.5 | |
+| K=8 persistent, 14 x 142 | **0.332** | 23.5 | 0.081 |
+| K=1 four per iteration, persistent 14 x 142 | 0.460 | 68.5 | 0.092 |
+
+Best is 2.05 times the K=1 rehosted kernel on (b). OptiX and the software walk were not run on (b), so no speedup over them is given. (a) was not re run.
+Profile (2,048 warps, plain, profiled build): max over median warp time 2.28 (K=8) and 2.24 (K=1, four); correlation of warp time with the largest session count of its lanes 0.94 and 0.97, with the largest neighbor count 0.90 and 0.91. The two counts move together, so this does not say how much of a straggler's time is testing and how much is its serial sessions.
+
+Not built: (i) splitting one query's candidates over the 32 lanes and (ii) the FP16 pre filter. Both need new SASS (shuffles, ballot, half precision), new checker rules and stage 0 injection cases. What bears on them: a lane's sessions run one after another and splitting does not shorten that; F742 already found that pooling candidate tests over 32 lanes (through shared memory, on (a)) is exact but slower. Neither was tested on (b), where there are 9 times more neighbors.
+
+Predictions: H1 held (barely informative, see above). H2 missed: persistent warps gain 1.08 times on (b), less than the 1.24 on (a). H3 held (2.28).
