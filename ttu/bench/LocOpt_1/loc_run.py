@@ -12,7 +12,7 @@ import loc_build as LB  # noqa: E402
 TOP = LB.TOP; B = LB.B; RAW = TOP + '/raw'; DATA = TOP + '/data'; O.RAW = RAW
 SCENES = {'s8': ('soup:8000000', DATA + '/s8_rays.bin', DATA + '/s8_ref.bin'), 's32': ('soup:32000000', DATA + '/s32_rays.bin', DATA + '/s32_ref.bin'),
           's8d': ('soup:8000000', DATA + '/s8_rays.bin', DATA + '/s8_ref.bin')}
-NCU = 'gpu__time_duration.sum,l1tex__t_sector_hit_rate.pct,l1tex__t_sectors.sum,lts__t_sector_hit_rate.pct,lts__t_sectors.sum,dram__bytes_read.sum,dram__bytes_write.sum,l1tex__m_xbar2l1tex_read_sectors.sum'
+NCU = 'gpu__time_duration.sum,sm__cycles_active.avg,sm__cycles_active.max,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,l1tex__t_sector_hit_rate.pct,lts__t_sector_hit_rate.pct,lts__t_sectors.sum,dram__bytes_read.sum,dram__bytes_write.sum'
 SETUP = O.SETUP
 
 
