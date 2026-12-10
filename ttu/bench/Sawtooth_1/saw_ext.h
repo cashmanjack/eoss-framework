@@ -13,10 +13,10 @@ __device__ __forceinline__ unsigned saw_octkey(const float *d, unsigned rank, un
 {   // antipodal pairs (7,0) (6,1) (5,2) (3,4): the first of a pair sweeps T_0..T_{M-1}, the second T_{M-1}..T_0 (as sawdmd.cpp)
     const unsigned o = (d[0] >= 0) | ((d[1] >= 0) << 1) | ((d[2] >= 0) << 2);
     if (mode == 0) return rank;
-    if (mode == 1) return (o << 16) | rank;
+    if (mode == 1) return o * ntl + rank;
     const unsigned pos = (0x02476531u >> (4 * o)) & 15u;   // o 0..7 -> 1,3,5,6,7,4,2,0
     const unsigned rev = (0x17u >> o) & 1u;                // o 0,1,2,4 reversed
-    return (pos << 16) | (rev ? ntl - 1 - rank : rank);
+    return pos * ntl + (rev ? ntl - 1 - rank : rank);   // dense key: fewer radix passes
 }
 // next treelet after (cur_e, cur_r) in (entry distance, rank) order with entry <= best; returns SAW_NONE if none
 __device__ unsigned saw_walk(const TopNode *top, int depth, const Ray8 &r, float best, float cur_e, unsigned cur_r, bool first, float &entry)
@@ -31,8 +31,9 @@ __device__ unsigned saw_walk(const TopNode *top, int depth, const Ray8 &r, float
             const int c = n.child[k]; if (c == -1) continue;
             float a = r.tmin, b = r.tmax;
             for (int x = 0; x < 3; ++x) { float t0 = (n.lo[k][x] - r.o[x]) * inv[x], t1 = (n.hi[k][x] - r.o[x]) * inv[x]; const float u = fminf(t0, t1), v = fmaxf(t0, t1) * 1.0000004f; a = fmaxf(a, u); b = fminf(b, v); }
-            if (!(a <= b) || a > lim || a > be) continue;
-            if (c >= 0) { st[sp] = c; dp[sp] = (unsigned char)dd; ++sp; continue; }
+            if (!(a <= b) || a > lim) continue;
+            if (c >= 0) { st[sp] = c; dp[sp] = (unsigned char)dd; ++sp; continue; }   // inner nodes are not pruned by be: a child's quantized box can start before its parent's
+            if (a > be) continue;
             const unsigned rank = (unsigned)(-2 - c);
             if (!first && (a < cur_e || (a == cur_e && rank <= cur_r))) continue;
             if (a < be || (a == be && rank < br)) { be = a; br = rank; }
@@ -120,7 +121,8 @@ static int saw_main(SawCtx &C)
     const unsigned n = (unsigned)rays.size(); if (!n || n % 32) { fprintf(stderr, "saw: ray count %u\n", n); return 2; }
     for (const Ray8 &r : rays) if (r.tmin != 0.f) { fprintf(stderr, "saw: tmin must be 0 (the start word travels in the tmin slot)\n"); return 2; }
     FILE *jf = fopen(outf.c_str(), "wx"); if (!jf) { fprintf(stderr, "saw: refusing to overwrite or cannot write %s\n", outf.c_str()); return 2; }
-    const unsigned rootw = (unsigned)(C.root >> 7);
+    const bool base_kernel = getenv("SAW_BASE") != nullptr;   // the plain light kernel: the tmin slot really is tmin, so it must hold 0
+    const unsigned rootw = base_kernel ? 0u : (unsigned)(C.root >> 7);
     Ray8 *d_rays, *d_sorted; CK(cudaMalloc((void **)&d_rays, (size_t)n * 32)); CK(cudaMalloc((void **)&d_sorted, (size_t)n * 32)); CK(cudaMemcpy(d_rays, rays.data(), (size_t)n * 32, cudaMemcpyHostToDevice));
     const unsigned BL = 32u * W; const unsigned maxlanes = (n + BL - 1) / BL * BL;
     unsigned *din; uint4 *dout, *dres; CK(cudaMalloc((void **)&din, 512 + 32ull * maxlanes)); CK(cudaMalloc((void **)&dout, 16ull * maxlanes)); CK(cudaMalloc((void **)&dres, 16ull * n));
@@ -135,7 +137,11 @@ static int saw_main(SawCtx &C)
     CK(cudaMemcpy((void *)dpm, &pm, sizeof pm, cudaMemcpyHostToDevice));
     OX(optixLaunch(C.pipe, 0, dpm, sizeof pm, C.sbt, n, 1, 1)); CK(cudaDeviceSynchronize());
     std::vector<RefOut> ref(n); CK(cudaMemcpy(ref.data(), pm.out, (size_t)n * sizeof(RefOut), cudaMemcpyDeviceToHost));
-    cudaEvent_t ev0, ev1, sa, sb; CK(cudaEventCreate(&ev0)); CK(cudaEventCreate(&ev1)); CK(cudaEventCreate(&sa)); CK(cudaEventCreate(&sb));
+    if (getenv("SAW_REF")) {   // the stored reference of the same ray set (F448 prep, another process): proves this process built the same scene
+        FILE *f = fopen(getenv("SAW_REF"), "rb"); if (!f) return 2; std::vector<RefOut> r2(n); if (fread(r2.data(), sizeof(RefOut), n, f) != n) return 2; fclose(f); unsigned bad = 0, tie = 0;
+        for (unsigned i = 0; i < n; ++i) { if (ref[i].hit != r2[i].hit || (ref[i].hit && ref[i].t != r2[i].t)) ++bad; else if (ref[i].hit && ref[i].prim != r2[i].prim) ++tie; }
+        fprintf(jf, "{\"arm\": \"stored_reference\", \"differ\": %u, \"ties\": %u}\n", bad, tie); printf("SAW stored reference: differ %u ties %u\n", bad, tie); }
+    cudaEvent_t ev0, ev1; CK(cudaEventCreate(&ev0)); CK(cudaEventCreate(&ev1));
     auto blocks_of = [&](unsigned m) { return (m + BL - 1) / BL; };
     auto trace = [&](unsigned m) { ttu_one<<<blocks_of(m), BL>>>(din, (unsigned *)dout); CK(cudaGetLastError()); };
     auto gather = [&](const Ray8 *src, const unsigned *ids, const unsigned *startw, unsigned m, int use_state) { const unsigned lanes = blocks_of(m) * BL; saw_gather<<<(lanes + 255) / 256, 256>>>(src, d_state, ids, startw, rootw, m, lanes, use_state, din); CK(cudaGetLastError()); };
@@ -182,12 +188,12 @@ static int saw_main(SawCtx &C)
             emit("mo_end_to_end", e2e, b, wrong, ties, unf);
         } else if (arm.rfind("saw:", 0) == 0) {
             int d; unsigned B; char md[8] = {0}; if (sscanf(arm.c_str() + 4, "%d:%u:%7s", &d, &B, md) != 3 || d < 0 || d > 3) { fprintf(stderr, "saw: bad arm %s\n", arm.c_str()); return 2; }
-            const int mode = !strcmp(md, "none") ? 0 : !strcmp(md, "cyc") ? 1 : !strcmp(md, "saw") ? 2 : -1; if (mode < 0) return 2; if (!B) B = n; if (B % 32) return 2;
+            const int mode = !strcmp(md, "none") ? 0 : !strcmp(md, "cyc") ? 1 : !strcmp(md, "saw") ? 2 : -1; if (mode < 0) return 2; if (!B) B = n; if (B % 32 || (base_kernel && d)) return 2;
             std::vector<unsigned char> G(C.gas_bytes); CK(cudaMemcpy(G.data(), (void *)C.gas, G.size(), cudaMemcpyDeviceToHost));
             const SawTop T = saw_top(G, C.gas, C.root, d);
             TopNode *d_top; unsigned *d_start; CK(cudaMalloc((void **)&d_top, T.nodes.size() * sizeof(TopNode))); CK(cudaMalloc((void **)&d_start, T.startw.size() * 4)); CK(cudaMemcpy(d_top, T.nodes.data(), T.nodes.size() * sizeof(TopNode), cudaMemcpyHostToDevice)); CK(cudaMemcpy(d_start, T.startw.data(), T.startw.size() * 4, cudaMemcpyHostToDevice));
-            std::vector<float> st[5]; unsigned kernels = 0; unsigned long long traced = 0; unsigned maxpass = 0; int bits = 19;
-            std::vector<cudaEvent_t> pool(4096); for (auto &e : pool) CK(cudaEventCreate(&e));
+            std::vector<float> st[6]; unsigned kernels = 0; unsigned long long traced = 0; unsigned maxpass = 0; int bits = 1; while ((1u << bits) < (mode ? 8u : 1u) * T.ntl) ++bits;
+            std::vector<cudaEvent_t> pool(32768); for (auto &e : pool) CK(cudaEventCreate(&e));
             for (int r = 0; r <= reps; ++r) {
                 size_t ne = 0; std::vector<std::pair<int, std::pair<cudaEvent_t, cudaEvent_t>>> marks; cudaEvent_t last;
                 auto mark = [&]() { if (ne >= pool.size()) { fprintf(stderr, "saw: out of events\n"); exit(2); } cudaEvent_t e = pool[ne++]; CK(cudaEventRecord(e)); return e; };
@@ -197,31 +203,31 @@ static int saw_main(SawCtx &C)
                 for (unsigned b0 = 0; b0 < n; b0 += B) {
                     const unsigned bn = std::min(B, n - b0);
                     CK(cudaMemsetAsync(d_count, 0, 4)); saw_bin_first<<<(bn + 255) / 256, 256>>>(d_top, d, d_rays, d_state, b0, bn, T.ntl, mode, k0, i0, d_count); CK(cudaGetLastError());
-                    unsigned m = 0; CK(cudaMemcpy(&m, d_count, 4, cudaMemcpyDeviceToHost)); stage(0);
+                    stage(0); unsigned m = 0; CK(cudaMemcpy(&m, d_count, 4, cudaMemcpyDeviceToHost)); stage(5);
                     for (unsigned pass = 0; m; ++pass) {
                         if (pass >= 400) { fprintf(stderr, "saw: pass limit\n"); return 4; }
                         size_t sbz = sort_bytes; CK(cub::DeviceRadixSort::SortPairs(d_tmp, sbz, k0, k1, i0, i1, (int)m, 0, bits)); stage(1);
                         gather(d_rays, i1, d_start, m, 1); stage(2);
                         trace(m); stage(3); ++kernels; traced += m; maxpass = std::max(maxpass, pass + 1);
                         CK(cudaMemsetAsync(d_count, 0, 4)); saw_update<<<(m + 255) / 256, 256>>>(d_top, d, d_rays, d_state, i1, dout, m, T.ntl, mode, k0, i0, d_count, d_unf); CK(cudaGetLastError());
-                        unsigned nm = 0; CK(cudaMemcpy(&nm, d_count, 4, cudaMemcpyDeviceToHost)); stage(0); m = nm;
+                        stage(0); unsigned nm = 0; CK(cudaMemcpy(&nm, d_count, 4, cudaMemcpyDeviceToHost)); stage(5); m = nm;
                     }
                 }
                 saw_state_out<<<(n + 255) / 256, 256>>>(d_state, n, dres); CK(cudaGetLastError()); stage(4);
                 CK(cudaEventRecord(ev1)); CK(cudaEventSynchronize(ev1)); float t; CK(cudaEventElapsedTime(&t, ev0, ev1));
-                if (r) { ms.push_back(t); float acc[5] = {0, 0, 0, 0, 0}; for (auto &mk : marks) { float x; CK(cudaEventElapsedTime(&x, mk.second.first, mk.second.second)); acc[mk.first] += x; } for (int k = 0; k < 5; ++k) st[k].push_back(acc[k]); }
+                if (r) { ms.push_back(t); float acc[6] = {0, 0, 0, 0, 0, 0}; for (auto &mk : marks) { float x; CK(cudaEventElapsedTime(&x, mk.second.first, mk.second.second)); acc[mk.first] += x; } for (int k = 0; k < 6; ++k) st[k].push_back(acc[k]); }
             }
             CK(cudaMemcpy(&unf, d_unf, 4, cudaMemcpyDeviceToHost)); CK(cudaMemset(d_unf, 0, 4));
             unsigned u2; check(dres, nullptr, wrong, ties, u2);
-            char b[360]; snprintf(b, sizeof b, ", \"treelets\": %u, \"traces_per_ray\": %.4f, \"kernels\": %u, \"max_passes\": %u, \"bin_ms\": %.4f, \"sort_ms\": %.4f, \"gather_ms\": %.4f, \"trace_ms\": %.4f, \"writeback_ms\": %.4f",
-                                  T.ntl, (double)traced / n, kernels, maxpass, med(st[0]), med(st[1]), med(st[2]), med(st[3]), med(st[4]));
+            char b[420]; snprintf(b, sizeof b, ", \"treelets\": %u, \"traces_per_ray\": %.4f, \"kernels\": %u, \"max_passes\": %u, \"bin_ms\": %.4f, \"sort_ms\": %.4f, \"gather_ms\": %.4f, \"trace_ms\": %.4f, \"writeback_ms\": %.4f, \"host_ms\": %.4f, \"key_bits\": %d",
+                                  T.ntl, (double)traced / n, kernels, maxpass, med(st[0]), med(st[1]), med(st[2]), med(st[3]), med(st[4]), med(st[5]), bits);
             emit(arm, ms, b, wrong, ties, unf);
             for (auto &e : pool) CK(cudaEventDestroy(e)); CK(cudaFree(d_top)); CK(cudaFree(d_start));
         } else if (arm == "probe") {   // one warp: starts from SAW_PROBE (treelet rank at depth 2 per ray, -1 = root); prints our answers next to OptiX's
             if (n != 32) { fprintf(stderr, "saw: probe needs 32 rays\n"); return 2; }
             std::vector<unsigned char> G(C.gas_bytes); CK(cudaMemcpy(G.data(), (void *)C.gas, G.size(), cudaMemcpyDeviceToHost));
             std::vector<unsigned> sw(32, rootw); std::vector<int> rank(32, -1);
-            if (getenv("SAW_PROBE")) { const SawTop T = saw_top(G, C.gas, C.root, 2); std::istringstream ps(env("SAW_PROBE", "")); for (int i = 0; i < 32; ++i) { std::string tok; if (!std::getline(ps, tok, ',')) break; rank[i] = atoi(tok.c_str()) % (int)T.ntl; if (rank[i] >= 0) sw[i] = T.startw[rank[i]]; } }
+            if (getenv("SAW_PROBE")) { const SawTop T = saw_top(G, C.gas, C.root, 2); std::istringstream ps(env("SAW_PROBE", "")); for (int i = 0; i < 32; ++i) { std::string tok; if (!std::getline(ps, tok, ',')) break; rank[i] = atoi(tok.c_str()) % (int)T.ntl; if (rank[i] >= 0) { if (base_kernel) return 2; sw[i] = T.startw[rank[i]]; } } }
             unsigned *dsw; CK(cudaMalloc((void **)&dsw, 128)); CK(cudaMemcpy(dsw, sw.data(), 128, cudaMemcpyHostToDevice));
             CK(cudaMemset(dout, 0x77, 16ull * maxlanes)); gather(d_rays, nullptr, dsw, 32, 0);
             CK(cudaEventRecord(ev0)); trace(32); CK(cudaEventRecord(ev1)); CK(cudaDeviceSynchronize()); float t; CK(cudaEventElapsedTime(&t, ev0, ev1));
