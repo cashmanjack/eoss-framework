@@ -1,6 +1,6 @@
 """Warp_1 driver (predictions: model/predictions_warp_1.md). RTX 6000 Ada GPU 1, Porto 1M points, 65,536 queries. Raw files only in /dev/shm/warp1/raw (timestamped, never overwritten).
     /usr/bin/python3 run.py setup | profile | time VARIANT... | report         (each step alone, never piped; stop at the first fault)
-A VARIANT is k<K><s|q>[_prof] (s = one candidate per iteration, q = four). Every TTU run goes through ttu/rehost/rtnn_run.py (check_seq marker, stage 0 pass marker, idle GPU,
+A VARIANT is k<K><s|q>[_prof][_pf|_pfc][_dec<entries>][_dyn<warps>x<blocks>] (_dec: decoupled candidate test with a shared buffer; _pf: prefetch of the pending node; _pfc: the same with counters; s = one candidate per iteration, q = four). Every TTU run goes through ttu/rehost/rtnn_run.py (check_seq marker, stage 0 pass marker, idle GPU,
 timeout -k 2 30). Each build is gated once (stage 0, 1 and 5 rounds), then one warp hit and miss, before any larger launch."""
 import glob, importlib.util, json, os, re, statistics as st, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,13 +45,13 @@ def warm():
 
 
 def parse(v):
-    m = re.fullmatch(r'k(\d+)([sq])(_prof)?(?:_dyn(\d+)x(\d+))?', v); assert m, v
-    return dict(k=int(m[1]), quad=m[2] == 'q', prof=bool(m[3]), dyn=m[4] is not None, dw=int(m[4] or 0), db=int(m[5] or 0))
+    m = re.fullmatch(r'k(\d+)([sq])(_prof)?(_pfc|_pf)?(?:_dec(\d+))?(?:_dyn(\d+)x(\d+))?', v); assert m, v
+    return dict(k=int(m[1]), quad=m[2] == 'q', prof=bool(m[3]), pf=m[4], dec=int(m[5] or 0), dyn=m[6] is not None, dw=int(m[6] or 0), db=int(m[7] or 0))
 
 
 def bflags(v):
     p = parse(v)
-    return ['--k', str(p['k']), '--cap', str(CAP)] + (['--quad'] if p['quad'] else []) + (['--prof'] if p['prof'] else []) + (['--dyn'] if p['dyn'] else [])
+    return ['--k', str(p['k']), '--cap', str(CAP)] + (['--quad'] if p['quad'] else []) + (['--prof'] if p['prof'] else []) + (['--dyn'] if p['dyn'] else []) + (['--' + p['pf'][1:]] if p['pf'] else []) + (['--dec', str(p['dec'])] if p['dec'] else [])
 
 
 def binname(v):   # one binary serves every persistent launch shape
@@ -61,7 +61,7 @@ def binname(v):   # one binary serves every persistent launch shape
 def hflags(v, small=False):
     p = parse(v)
     shape = (['--dyn', '--dwarps', '1' if small else str(p['dw']), '--dblocks', '1' if small else str(p['db'])]) if p['dyn'] else []
-    return ['--k', str(p['k']), '--cap', str(CAP)] + (['--quad'] if p['quad'] else []) + (['--prof'] if p['prof'] else []) + shape
+    return ['--k', str(p['k']), '--cap', str(CAP)] + (['--quad'] if p['quad'] else []) + (['--prof'] if p['prof'] else []) + (['--' + p['pf'][1:]] if p['pf'] else []) + (['--dec', str(p['dec'])] if p['dec'] else []) + shape
 
 
 def invoke(build, label, extra):

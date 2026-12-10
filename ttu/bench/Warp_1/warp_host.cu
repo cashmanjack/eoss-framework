@@ -104,7 +104,7 @@ int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: fat_host PTX WORDS OUT.json [options]\n"); return 2; }
     std::string mode = "real"; size_t npts = 4096; int warps = 1, blocks = 1, repeat = 1, K = 1, inject_rounds = 1; unsigned seed = 7, cap = 64; float r = 0.08f;
-    bool nosort = false, quad = false, table = false, stats = false, trace = false, miss = false, poison = false, stats_only = false, prof = false, dyn = false; int dwarps = 8, dblocks = 142;
+    bool nosort = false, quad = false, table = false, stats = false, trace = false, miss = false, poison = false, stats_only = false, prof = false, dyn = false, pfc = false; int dec = 0; int dwarps = 8, dblocks = 142;
     const char *load_pts = nullptr, *load_q = nullptr, *gas_file = nullptr, *ref_file = nullptr; double sustain_s = 0;
     for (int a = 4; a < argc; ++a) {
         const std::string o = argv[a]; const bool has = a + 1 < argc;
@@ -132,6 +132,9 @@ int main(int argc, char **argv)
         else if (o == "--poison") poison = true;
         else if (o == "--stats-only") stats_only = true;
         else if (o == "--prof") prof = true;
+        else if (o == "--pf") {}
+        else if (o == "--pfc") pfc = true;
+        else if (o == "--dec" && has) dec = atoi(argv[++a]);
         else if (o == "--dyn") dyn = true;
         else if (o == "--dwarps" && has) dwarps = atoi(argv[++a]);
         else if (o == "--dblocks" && has) dblocks = atoi(argv[++a]);
@@ -140,6 +143,7 @@ int main(int argc, char **argv)
     (void)stats_only;
     if (warps < 1 || warps > 16 || blocks < 1 || blocks > 4096 || repeat < 1 || repeat > 100 || npts < 1 || K < 1 || K > 64 || (K & (K - 1)) || (mode != "real" && mode != "inject") || table || stats || trace || poison) { fprintf(stderr, "bad option value\n"); return 2; }
     const unsigned LANES = 32u * warps, TOTAL = LANES * blocks, OW = cap + 16;
+    if (dec && (!dyn || (size_t)dwarps * ((656 + 8 * dec + 255) / 256 * 256) > 48 * 1024)) { fprintf(stderr, "bad --dec shape\n"); return 2; }
     if (dyn && (dwarps < 1 || dwarps > 16 || dblocks < 1 || dblocks > 4096 || (size_t)32 * dwarps * dblocks > TOTAL)) { fprintf(stderr, "bad persistent launch shape\n"); return 2; }
     unsigned words[8]; { std::istringstream ws(read_file(argv[2])); for (auto &w : words) ws >> std::hex >> w; }
     CK(cudaFree(0));
@@ -257,6 +261,7 @@ int main(int argc, char **argv)
         unsigned R[N] = {0};
         lane_image(R, Q[i], A, root, 0x2484000u, words);
         R[6] = r6; R[7] = r7; R[8] = fbits(r2); R[90] = 0;
+        R[91] = (unsigned)((unsigned long long)gas >> 7); R[92] = (unsigned)((unsigned long long)gas >> 39); R[93] = (unsigned)(gsz >> 7);   // our GAS range, for the prefetch range check
         if (mode == "inject") { const unsigned long long ra = (unsigned long long)(dr + 256 * i) >> 3, rb = (unsigned long long)(dr + 256 * i + 128) >> 3; R[33] = 0xa0000000u | cnt1[i]; R[3] = 1; R[44] = (unsigned)ra; R[45] = (unsigned)(ra >> 32);
             R[59] = 0xa0000000u | cnt2[i]; R[60] = (unsigned)rb; R[61] = (unsigned)(rb >> 32); }
         if (i == 0) for (int k = 0; k < N; ++k) cin[k] = R[k];
@@ -276,7 +281,8 @@ int main(int argc, char **argv)
     auto launch = [&](bool timed) {
         CK(cudaMemcpy(dout, fill.data(), (ONW + TRW) * 4, cudaMemcpyHostToDevice));
         if (dyn) { const unsigned z_[2] = {0u, TOTAL / 32u}; CK(cudaMemcpy(dctr, z_, 8, cudaMemcpyHostToDevice)); }
-        CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0)); if (dyn) ttu_one<<<dblocks, 32 * dwarps>>>(din, dout); else ttu_one<<<blocks, LANES>>>(din, dout); CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
+        CK(cudaDeviceSynchronize()); CK(cudaEventRecord(e0)); if (dyn) ttu_one<<<dblocks, 32 * dwarps, dwarps * (size_t)((656 + 8 * dec + 255) / 256 * 256) * (dec != 0)>>>(din, dout);   // --dec: one shared memory region per warp (build_warp.region_bytes)
+         else ttu_one<<<blocks, LANES>>>(din, dout); CK(cudaEventRecord(e1)); e = cudaGetLastError(); if (e == cudaSuccess) e = cudaEventSynchronize(e1);
         if (e == cudaSuccess && timed) { float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ttu_ms.push_back(ms); }
         if (e == cudaSuccess) CK(cudaMemcpy(outv.data(), dout, (ONW + TRW) * 4, cudaMemcpyDeviceToHost));
         return e == cudaSuccess;
@@ -299,7 +305,8 @@ int main(int argc, char **argv)
             const size_t n = std::min<size_t>(exp.size(), cap);
             if (ok) {
                 std::vector<unsigned> got(O + 8, O + 8 + n);
-                if (mode == "inject") ok = std::equal(got.begin(), got.end(), exp.begin());   // order of the runs
+                if (mode == "inject" && !dec) ok = std::equal(got.begin(), got.end(), exp.begin());   // order of the runs
+                else if (mode == "inject") { std::sort(got.begin(), got.end()); std::vector<unsigned> e2(exp); std::sort(e2.begin(), e2.end()); if (e2.size() <= cap) ok = ok && got == e2; }   // --dec: the lanes of a warp drain together, so the ids of a query come in no fixed order
                 else if (exp.size() <= cap) { std::sort(got.begin(), got.end()); ok = got == exp; }
                 else { ++R_.capped; ok = false; }
             }
@@ -317,6 +324,8 @@ int main(int argc, char **argv)
         for (int it = 0; it < repeat && e == cudaSuccess; ++it) launch(true);
         if (e == cudaSuccess) res = check();
     }
+    if (pfc && e == cudaSuccess) { double pn = 0, pr = 0; for (unsigned i = 0; i < TOTAL; ++i) { pn += outv[(size_t)i * OW + 3]; pr += outv[(size_t)i * OW + 4]; }   // per query: node words seen, of them inside our GAS
+        fprintf(jf, ",\n \"pf_node_words\": %.4f, \"pf_in_range\": %.4f", pn / TOTAL, pr / TOTAL); }
     fprintf(jf, ",\n \"ttu_status\": \"%s\", \"ttu_ms\": [", cudaGetErrorString(e));
     for (size_t k = 0; k < ttu_ms.size(); ++k) fprintf(jf, "%s%.6f", k ? "," : "", ttu_ms[k]);
     if (e != cudaSuccess) { fprintf(jf, "]}\n"); fclose(jf); printf("ttu_one: %s\n", cudaGetErrorString(e)); return 4; }
