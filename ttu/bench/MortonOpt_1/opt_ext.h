@@ -10,6 +10,9 @@
 #endif
 #define MOPT_RAYW (128u + MOPT_CAP)   // first ray word of din
 
+__global__ void mo_gather8(const Ray8 *rays, const unsigned *idx, unsigned n, Ray8 *dst) { const unsigned i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) dst[i] = rays[idx[i]]; }
+__global__ void mo_scatter_ref(const RefOut *res, const unsigned *ids, unsigned n, RefOut *dst) { const unsigned i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) dst[ids[i]] = res[i]; }
+
 struct OptCtx { const unsigned *consts; OptixPipeline pipe; const OptixShaderBindingTable *sbt; Params prm; };
 
 __device__ __forceinline__ unsigned mo_part(unsigned v, int bits, int stride, int off) { unsigned c = 0; for (int b = 0; b < bits; ++b) c |= ((v >> b) & 1u) << (stride * b + off); return c; }
@@ -60,20 +63,23 @@ static int opt_main(OptCtx &C)
     const std::string rf = env("MOPT_RAYS", ""), outf = env("MOPT_OUT", ""), arms_s = env("MOPT_ARMS", ""), kind = env("MOPT_KIND", "");
     std::string outp = outf; { const size_t at = outp.find("PID"); if (at != std::string::npos) outp.replace(at, 3, std::to_string((long)getpid())); }   // the stage gate runs several cases with one environment
     const unsigned W = (unsigned)atoi(env("MOPT_W", "16").c_str()); const int reps = atoi(env("MOPT_REPS", "5").c_str());
-    if (kind != "base" && kind != "ind" && kind != "seq" && kind != "indc") { fprintf(stderr, "mopt: MOPT_KIND\n"); return 2; }
+    const bool isbase = kind == "base" || kind == "basec", isind = kind == "ind" || kind == "indc", isstrip = kind.rfind("st", 0) == 0, isseq = isstrip || kind == "seq" || kind == "seqc";
+    const unsigned S = isstrip ? (unsigned)(kind[2] - '0') : 1u;   // rays per lane (L1Fix_1 strips)
+    if (!(isbase || isind || isseq) || (S != 1 && S != 2 && S != 4)) { fprintf(stderr, "mopt: MOPT_KIND\n"); return 2; }
     std::vector<Ray8> rays; { FILE *f = fopen(rf.c_str(), "rb"); if (!f) { fprintf(stderr, "mopt: MOPT_RAYS %s\n", rf.c_str()); return 2; } fseek(f, 0, SEEK_END); rays.resize(ftell(f) / sizeof(Ray8)); fseek(f, 0, SEEK_SET); if (fread(rays.data(), sizeof(Ray8), rays.size(), f) != rays.size()) return 2; fclose(f); }
     const unsigned n = (unsigned)rays.size(); if (!n || n > MOPT_CAP) { fprintf(stderr, "mopt: ray count %u\n", n); return 2; }
     FILE *jf = fopen(outp.c_str(), "wx"); if (!jf) { fprintf(stderr, "mopt: refusing to overwrite %s\n", outp.c_str()); return 2; }
-    const unsigned BL = 32u * W, lanes = (n + BL - 1) / BL * BL, blocks = lanes / BL;
+    const unsigned BL = 32u * W, lanes = (n + BL * S - 1) / (BL * S) * BL, blocks = lanes / BL, npos = lanes * S;   // npos = ray positions (padding positions hold the dummy ray)
+    if (npos > MOPT_CAP) { fprintf(stderr, "mopt: positions %u\n", npos); return 2; }
     // din of the indexed kernels; the base kernel gets its own din with gathered records at word 128
     unsigned *din, *dbase = nullptr; const size_t din_words = (size_t)MOPT_RAYW + 8ull * (n + 1); CK(cudaMalloc((void **)&din, din_words * 4)); CK(cudaMemset(din, 0, din_words * 4));
     { std::vector<unsigned> c(128, 0); memcpy(c.data(), C.consts, 96 * 4); CK(cudaMemcpy(din, c.data(), 512, cudaMemcpyHostToDevice));
-      if (kind == "base") { CK(cudaMalloc((void **)&dbase, (128ull + 8ull * lanes) * 4)); CK(cudaMemcpy(dbase, c.data(), 512, cudaMemcpyHostToDevice)); } }
+      if (isbase) { CK(cudaMalloc((void **)&dbase, (128ull + 8ull * lanes) * 4)); CK(cudaMemcpy(dbase, c.data(), 512, cudaMemcpyHostToDevice)); } }
     unsigned *didx = din + 128; Ray8 *d_rays = (Ray8 *)(din + MOPT_RAYW);
     CK(cudaMemcpy(d_rays, rays.data(), (size_t)n * 32, cudaMemcpyHostToDevice));
     { const Ray8 dummy{{100.f, 100.f, 100.f}, 0.f, {0.f, 0.f, 1.f}, 1e-3f}; CK(cudaMemcpy(d_rays + n, &dummy, 32, cudaMemcpyHostToDevice)); }
-    { std::vector<unsigned> id(lanes); for (unsigned i = 0; i < lanes; ++i) id[i] = i < n ? i : n; CK(cudaMemcpy(didx, id.data(), 4ull * lanes, cudaMemcpyHostToDevice)); }   // identity; the entries past n stay the dummy ray
-    const unsigned nout = lanes > n + 1 ? lanes : n + 1; uint4 *dout, *dres; CK(cudaMalloc((void **)&dout, 16ull * nout)); CK(cudaMalloc((void **)&dres, 16ull * n));
+    { std::vector<unsigned> id(npos); for (unsigned i = 0; i < npos; ++i) id[i] = i < n ? i : n; CK(cudaMemcpy(didx, id.data(), 4ull * npos, cudaMemcpyHostToDevice)); }   // identity; the entries past n stay the dummy ray
+    const unsigned nout = npos > n + 1 ? npos : n + 1; uint4 *dout, *dres; CK(cudaMalloc((void **)&dout, 16ull * nout)); CK(cudaMalloc((void **)&dres, 16ull * n));
     unsigned *k0, *k1, *v0, *v1; CK(cudaMalloc((void **)&k0, 4ull * n)); CK(cudaMalloc((void **)&k1, 4ull * n)); CK(cudaMalloc((void **)&v0, 4ull * n)); CK(cudaMalloc((void **)&v1, 4ull * n));
     size_t sort_bytes = 0; CK(cub::DeviceRadixSort::SortPairs(nullptr, sort_bytes, k0, k1, v0, v1, (int)n)); void *d_tmp; CK(cudaMalloc(&d_tmp, sort_bytes));
     float olo[3] = {1e30f, 1e30f, 1e30f}, ohi[3] = {-1e30f, -1e30f, -1e30f}; for (const Ray8 &r : rays) for (int a = 0; a < 3; ++a) { olo[a] = std::min(olo[a], r.o[a]); ohi[a] = std::max(ohi[a], r.o[a]); }
@@ -113,8 +119,19 @@ static int opt_main(OptCtx &C)
         if (arm == "ox_nat") {
             for (int r = 0; r <= reps; ++r) { stamp(0); OX(optixLaunch(C.pipe, 0, dpm, sizeof pm, C.sbt, n, 1, 1)); stamp(1); CK(cudaEventSynchronize(m[1])); if (r) e2e.push_back(between(0, 1)); }
             emit(arm);
+        } else if (arm == "oxmo") {   // F688's pipeline with OptiX as the trace: key + sort, gather the 32 byte rays, optixLaunch, scatter OptiX's own records back into ray order
+            Ray8 *dsr; RefOut *dso, *dsc; CK(cudaMalloc((void **)&dsr, 32ull * n)); CK(cudaMalloc((void **)&dso, (size_t)n * sizeof(RefOut))); CK(cudaMalloc((void **)&dsc, (size_t)n * sizeof(RefOut)));
+            Params p2 = pm; p2.rays = dsr; p2.out = dso; CUdeviceptr dp2; CK(cudaMalloc((void **)&dp2, sizeof p2)); CK(cudaMemcpy((void *)dp2, &p2, sizeof p2, cudaMemcpyHostToDevice));
+            for (int r = 0; r <= reps; ++r) {
+                stamp(0); mo_key<<<g, 256>>>(d_rays, n, 0, 5, 0, mlo, minv, k0, v0); size_t z = sort_bytes; CK(cub::DeviceRadixSort::SortPairs(d_tmp, z, k0, k1, v0, v1, (int)n, 0, 15));
+                stamp(1); mo_gather8<<<g, 256>>>(d_rays, v1, n, dsr); stamp(2); OX(optixLaunch(C.pipe, 0, dp2, sizeof p2, C.sbt, n, 1, 1));
+                stamp(3); mo_scatter_ref<<<g, 256>>>(dso, v1, n, dsc); stamp(4); CK(cudaEventSynchronize(m[4])); if (r) { e2e.push_back(between(0, 4)); for (int k = 0; k < 4; ++k) st[k].push_back(between(k, k + 1)); } }
+            std::vector<RefOut> o(n); CK(cudaMemcpy(o.data(), dsc, (size_t)n * sizeof(RefOut), cudaMemcpyDeviceToHost));
+            for (unsigned i = 0; i < n; ++i) { if (o[i].hit != ref[i].hit || (ref[i].hit && o[i].t != ref[i].t)) ++wrong; else if (ref[i].hit && o[i].prim != ref[i].prim) ++ties; }
+            CK(cudaFree(dsr)); CK(cudaFree(dso)); CK(cudaFree(dsc));
+            snprintf(extra, sizeof extra, ", \"sort_ms\": %.4f, \"gather_ms\": %.4f, \"trace_ms\": %.4f, \"scatter_ms\": %.4f", med(st[0]), med(st[1]), med(st[2]), med(st[3])); emit(arm);
         } else if (arm == "gnat" || arm == "gmo") {   // base kernel, F688's pipelines
-            if (kind != "base") return 2; const bool mo = arm == "gmo";
+            if (!isbase) return 2; const bool mo = arm == "gmo";
             if (!mo) { mo_gather<<<(lanes + 255) / 256, 256>>>(d_rays, nullptr, n, lanes, dbase + 128); }
             for (int r = 0; r <= reps; ++r) {
                 stamp(0);
@@ -125,7 +142,7 @@ static int opt_main(OptCtx &C)
             check(mo ? dres : dout, nullptr, false, wrong, ties, unf);
             snprintf(extra, sizeof extra, ", \"sort_ms\": %.4f, \"gather_ms\": %.4f, \"trace_ms\": %.4f, \"scatter_ms\": %.4f", med(st[0]), med(st[1]), med(st[2]), med(st[3])); emit(arm);
         } else if (arm == "nat" || arm.rfind("K:", 0) == 0) {
-            if (kind == "base") return 2;
+            if (isbase) return 2;
             int type = -1, b = 10, k = 0, lo = 0, hi = 0;
             if (arm != "nat") {
                 char a1[8] = {0}; int w = 0;
@@ -139,15 +156,15 @@ static int opt_main(OptCtx &C)
                 stamp(0); if (type >= 0) mo_key<<<g, 256>>>(d_rays, n, type, b, k, mlo, minv, k0, v0);
                 stamp(1); if (type >= 0) { size_t z = sort_bytes; CK(cub::DeviceRadixSort::SortPairs(d_tmp, z, k0, k1, v0, didx, (int)n, lo, hi)); }   // the sorted indices land where the kernel reads them
                 stamp(2); trace(din); stamp(3); CK(cudaEventSynchronize(m[3])); if (r) { e2e.push_back(between(0, 3)); for (int q = 0; q < 3; ++q) st[q].push_back(between(q, q + 1)); } }
-            check(dout, nullptr, kind == "seq", wrong, ties, unf);
+            check(dout, nullptr, isseq, wrong, ties, unf);
             if (getenv("MOPT_DUMPREC")) { std::vector<uint4> o(n); CK(cudaMemcpy(o.data(), dout, 16ull * n, cudaMemcpyDeviceToHost)); FILE *df = fopen(getenv("MOPT_DUMPREC"), "wbx"); if (!df) return 2; fwrite(o.data(), 16, n, df); fclose(df); }   // OxGap_1: raw records {hit, prim, t, rounds left}
             snprintf(extra, sizeof extra, ", \"key_ms\": %.4f, \"sort_ms\": %.4f, \"trace_ms\": %.4f, \"bits\": %d", med(st[0]), med(st[1]), med(st[2]), hi - lo); emit(arm);
         } else if (arm == "words") {   // hit and miss check, one warp: print every lane's record
-            if (n != 32) return 2;
-            if (kind == "base") { mo_gather<<<(lanes + 255) / 256, 256>>>(d_rays, nullptr, n, lanes, dbase + 128); }
-            stamp(0); trace(kind == "base" ? dbase : din); stamp(1); CK(cudaDeviceSynchronize());
-            std::vector<uint4> o(32); CK(cudaMemcpy(o.data(), dout, 512, cudaMemcpyDeviceToHost));
-            for (int i = 0; i < 32; ++i) fprintf(jf, "{\"lane\": %d, \"words\": [%u, %u, %u, %u], \"optix\": [%u, %u, %u]}\n", i, o[i].x, o[i].y, o[i].z, o[i].w, ref[i].hit, ref[i].prim, *(unsigned *)&ref[i].t);
+            if (n != 32 * S || W != 1) return 2;
+            if (isbase) { mo_gather<<<(lanes + 255) / 256, 256>>>(d_rays, nullptr, n, lanes, dbase + 128); }
+            stamp(0); trace(isbase ? dbase : din); stamp(1); CK(cudaDeviceSynchronize());
+            std::vector<uint4> o(n); CK(cudaMemcpy(o.data(), dout, 16ull * n, cudaMemcpyDeviceToHost));
+            for (unsigned i = 0; i < n; ++i) fprintf(jf, "{\"lane\": %d, \"words\": [%u, %u, %u, %u], \"optix\": [%u, %u, %u]}\n", i, o[i].x, o[i].y, o[i].z, o[i].w, ref[i].hit, ref[i].prim, *(unsigned *)&ref[i].t);
             printf("MOPT %s words %.4f ms lane 0 %x %x %x %x\n", kind.c_str(), between(0, 1), o[0].x, o[0].y, o[0].z, o[0].w);
         } else { fprintf(stderr, "mopt: unknown arm %s\n", arm.c_str()); return 2; }
     }

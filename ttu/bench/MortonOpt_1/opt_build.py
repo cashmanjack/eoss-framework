@@ -66,30 +66,67 @@ def patcher():
             "            for r in HCOPY: body.append(ldg_ca(COPY[r], CP, 4 * r) if CC else field(field(ldg[r], 16, COPY[r]), 24, CP))\n"
             "            for r in HKEEP: body.append(ldg_ca(phys(r), CP, 4 * r) if CC else field(field(ldg[r], 16, phys(r)), 24, CP))\n"
             "            if CC: body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))   # F691: never wait right after a stall 1 load\n")
-    head = ('import sys, os\n__file__ = %r\nIND = os.environ.get("MOPT_IND") or ""\nCC = os.environ.get("MOPT_CC") == "1"\nassert IND in ("", "ind", "seq")\nRAYBASE, RIDX, F32 = %d, %d, %d\n' % (S3 + '/build_patch.py', RAYBASE, RIDX, F32))
+    # 6. L1Fix_1 (2026-12-09): strips. MOPT_STRIP=S > 1: each lane traces S rays in S rounds of the outer loop (--outer S --stride 256). Initial position = gid + (gid & ~31) x (S - 1), so round r of warp w
+    #    traces positions 32 (w S + r) ..: the 32 sorted rays one warp of the S = 1 kernel traces. All S indices are loaded once, before the loop (position + 32 r), and shifted down each round.
+    s = sub(s, "        if IND:\n            body.append(ctrl.write_control(field(field(field(wide[0], 16, in_ptr), 24, CO['OG']), 64, OW), stall=15))   # in + 4 x lane\n",
+            "        if IND:\n"
+            "            if STRIP > 1:\n"
+            "                imad = [b for b in orig if low12(b) == 0x824 and ((W(b) >> 16) & 0xff) == 4 and (W(b) >> 32) & 0xffffffff == 0x60]\n"
+            "                assert len(imad) == 1\n"
+            "                body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))\n"
+            "                body.append(lop3_abs_imm(7, F32, CO['OG'], 0xffffffe0, 15))\n"
+            "                body.append(ctrl.write_control(field(field(field(field(imad[0], 16, CO['OG']), 24, F32), 32, STRIP - 1, 32), 64, CO['OG']), stall=15))\n"
+            "                body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))\n"
+            "            body.append(ctrl.write_control(field(field(field(wide[0], 16, in_ptr), 24, CO['OG']), 64, OW), stall=15))   # in + 4 x lane\n")
+    s = sub(s, "            body.append(ldg_ca(RIDX, in_ptr, 512))\n", "            for k in range(STRIP): body.append(ldg_ca(IDXR[k], in_ptr, 512 + 128 * k))\n")
+    s = sub(s, "        body.append(iadd3_imm(OWI, OWI, stride, 6))\n",
+            "        if STRIP > 1:\n"
+            "            for k in range(STRIP - 1): body.append(mov_reg(IDXR[k], IDXR[k + 1], 2))\n"
+            "            body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))\n"
+            "            body.append(iadd3_imm(OWI, RIDX, RAYBASE, 6))\n"
+            "        else:\n"
+            "            body.append(iadd3_imm(OWI, OWI, stride, 6))\n")
+    # 7. MOPT_PF=1: behind ray r's loads, before their wait and so before the group, CCTL.E.PF1 (nvcc 12.8's prefetch.global.L1: opcode 0x98f, 64 bit address, bit 72) of ray r + 1's 32 byte record; it writes no register and is never waited on
+    s = sub(s, "    body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))   # all loads done\n    if smfilter:",
+            "    if PF:\n"
+            "        assert STRIP > 1\n"
+            "        body.append(ctrl.write_control(iadd3_imm(PFW, IDXR[1], RAYBASE, 15), stall=15))\n"
+            "        body.append(ctrl.write_control(field(field(field(wide[0], 16, PFA), 24, PFW), 64, F32), stall=15))\n"
+            "        body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))\n"
+            "        body.append(_instr(0x798f | (PFA << 24), 0x100, 2, 1, 7, 7, 0))\n"
+            "    body.append(ctrl.write_control(ctrl.NOP_BYTES, wt_bar=0x3f, stall=2))   # all loads done\n    if smfilter:")
+    head = ('import sys, os\n__file__ = %r\nIND = os.environ.get("MOPT_IND") or ""\nCC = os.environ.get("MOPT_CC") == "1"\nassert IND in ("", "ind", "seq")\nRAYBASE, RIDX, F32 = %d, %d, %d\n'
+            'STRIP = int(os.environ.get("MOPT_STRIP") or 1)\nPF = os.environ.get("MOPT_PF") == "1"\nassert STRIP in (1, 2, 4) and (STRIP == 1 or IND == "seq")\n'
+            'IDXR, PFW, PFA = [RIDX, 94, 95, 96][:STRIP], 100, 98\n' % (S3 + '/build_patch.py', RAYBASE, RIDX, F32))
     out = SRC + '/opt_build_patch.py'
     open(out, 'w').write(head + s)
     return out
+
+
+# kind: (MOPT_IND, L1 allocating setup loads (F732), rays per lane, prefetch). The st* kinds are seqc with strips.
+SPEC = {'base': ('', 0, 1, 0), 'basec': ('', 1, 1, 0), 'ind': ('ind', 0, 1, 0), 'indc': ('ind', 1, 1, 0), 'seq': ('seq', 0, 1, 0), 'seqc': ('seq', 1, 1, 0),
+        'st2': ('seq', 1, 2, 0), 'st2p': ('seq', 1, 2, 1), 'st4': ('seq', 1, 4, 0), 'st4p': ('seq', 1, 4, 1)}
 
 
 def kpath(kind, stage): return '%s/%s_s%d' % (B, kind, stage)
 
 
 def kernel(kind):
-    assert kind in ('base', 'ind', 'seq', 'indc')   # indc: ind with MOPT_CC=1
-    p = patcher(); env = dict(ENV); env.pop('MOPT_IND', None); env.pop('MOPT_CC', None)
-    if kind != 'base': env['MOPT_IND'] = kind[:3]
-    if kind == 'indc': env['MOPT_CC'] = '1'
+    ind, cc, strip, pf = SPEC[kind]
+    p = patcher(); env = dict(ENV)
+    for k in ('MOPT_IND', 'MOPT_CC', 'MOPT_STRIP', 'MOPT_PF'): env.pop(k, None)
+    env.update(MOPT_STRIP=str(strip), MOPT_PF=str(pf), MOPT_CC=str(cc))
+    if ind: env['MOPT_IND'] = ind
     for stage in (0, 1):
         out = kpath(kind, stage)
-        cmd = [VENV, p, '--stage', str(stage), '--bin', B + '/opt_host', '--slim', '--remap', '--compact-out', '--regs', '96', '--max-out', '61', '--loop', '32', '--outer', '1', '--stride', '8',
+        cmd = [VENV, p, '--stage', str(stage), '--bin', B + '/opt_host', '--slim', '--remap', '--compact-out', '--regs', '104' if strip > 1 else '96', '--max-out', '61', '--loop', '32', '--outer', str(strip), '--stride', '256' if strip > 1 else '8',
                '--coal', '--hoist', '--lean-ld', '--ray32', '--out', out]
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         if r.returncode: sys.exit(r.stdout + r.stderr)
-        if kind != 'base':   # the two registers used by the indirection must not be the home of any kernel word
+        if ind:   # the two registers used by the indirection must not be the home of any kernel word
             meta = json.load(open(out + '.layout.json'))
             used = {meta['regmap'].get(str(x), x) for x in meta['inputs']} | set(meta['regmap'].values())
-            assert not {RIDX, F32} & used, sorted(used)
+            assert not ({RIDX, F32} | ({94, 95, 96, 98, 99, 100} if strip > 1 else set())) & used, sorted(used)
         c = subprocess.run([VENV, os.path.join(S3, 'check_seq.py'), out], env=env, capture_output=True, text=True)
         if 'ALL PASS' not in c.stdout.strip().splitlines()[-1]: sys.exit('check_seq FAILED %s\n%s' % (out, '\n'.join(x for x in c.stdout.splitlines() if 'FAIL' in x)))
         print('built', out, 'check_seq ALL PASS', flush=True)

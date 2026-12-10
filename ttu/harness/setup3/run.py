@@ -37,7 +37,7 @@ def main():
             k = extra.index('--ncu-skip'); skip = ['--launch-skip', str(int(extra[k + 1]))]; del extra[k:k + 2]
         ncu = [os.path.join(os.environ['CUDA_HOME'], 'bin', 'ncu') if os.environ.get('CUDA_HOME') else os.path.expanduser('~/opt/cuda-12.8/bin/ncu'), '--target-processes', 'all', '-k', kfilter,
                '--cache-control', 'none', '--clock-control', 'none', '--metrics', metrics, '--csv', '--page', 'raw',
-               '--log-file', csv] + skip
+               '--log-file', csv] + skip + os.environ.get('NCU_EXTRA', '').split()   # NCU_EXTRA: more ncu flags (e.g. -o REPORT for per instruction stall samples)
     sha = hashlib.sha256(open(binp, 'rb').read()).hexdigest()
     chk = binp + '.checked'
     if not os.path.exists(chk) or open(chk).read().strip() != sha:
