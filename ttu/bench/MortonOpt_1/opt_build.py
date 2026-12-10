@@ -61,7 +61,12 @@ def patcher():
     # 4. the ray array keeps the application's layout {ox oy oz tmin}{dx dy dz tmax}: the kernel's pairs (oz,tmin)(dx,dy)(dz,tmax)(ox,oy) are at bytes 8, 16, 24, 0
     assert s.count('4 * (RAYSLOT[r] - 8)') == 2
     s = s.replace('4 * (RAYSLOT[r] - 8)', '((4 * (RAYSLOT[r] - 8) + 8) % 32 if IND else 4 * (RAYSLOT[r] - 8))')
-    head = ('import sys, os\n__file__ = %r\nIND = os.environ.get("MOPT_IND") or ""\nassert IND in ("", "ind", "seq")\nRAYBASE, RIDX, F32 = %d, %d, %d\n' % (S3 + '/build_patch.py', RAYBASE, RIDX, F32))
+    # 5. OxGap_1, MOPT_CC=1: the lane invariant setup words (loaded once per warp) become L1 allocating loads
+    s = sub(s, "            for r in HCOPY: body.append(field(field(ldg[r], 16, COPY[r]), 24, CP))\n            for r in HKEEP: body.append(field(field(ldg[r], 16, phys(r)), 24, CP))\n",
+            "            for r in HCOPY: body.append(ldg_ca(COPY[r], CP, 4 * r) if CC else field(field(ldg[r], 16, COPY[r]), 24, CP))\n"
+            "            for r in HKEEP: body.append(ldg_ca(phys(r), CP, 4 * r) if CC else field(field(ldg[r], 16, phys(r)), 24, CP))\n"
+            "            if CC: body.append(ctrl.write_control(ctrl.NOP_BYTES, stall=15))   # F691: never wait right after a stall 1 load\n")
+    head = ('import sys, os\n__file__ = %r\nIND = os.environ.get("MOPT_IND") or ""\nCC = os.environ.get("MOPT_CC") == "1"\nassert IND in ("", "ind", "seq")\nRAYBASE, RIDX, F32 = %d, %d, %d\n' % (S3 + '/build_patch.py', RAYBASE, RIDX, F32))
     out = SRC + '/opt_build_patch.py'
     open(out, 'w').write(head + s)
     return out
@@ -71,9 +76,10 @@ def kpath(kind, stage): return '%s/%s_s%d' % (B, kind, stage)
 
 
 def kernel(kind):
-    assert kind in ('base', 'ind', 'seq')
-    p = patcher(); env = dict(ENV); env.pop('MOPT_IND', None)
-    if kind != 'base': env['MOPT_IND'] = kind
+    assert kind in ('base', 'ind', 'seq', 'indc')   # indc: ind with MOPT_CC=1
+    p = patcher(); env = dict(ENV); env.pop('MOPT_IND', None); env.pop('MOPT_CC', None)
+    if kind != 'base': env['MOPT_IND'] = kind[:3]
+    if kind == 'indc': env['MOPT_CC'] = '1'
     for stage in (0, 1):
         out = kpath(kind, stage)
         cmd = [VENV, p, '--stage', str(stage), '--bin', B + '/opt_host', '--slim', '--remap', '--compact-out', '--regs', '96', '--max-out', '61', '--loop', '32', '--outer', '1', '--stride', '8',

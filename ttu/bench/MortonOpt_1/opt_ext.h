@@ -60,7 +60,7 @@ static int opt_main(OptCtx &C)
     const std::string rf = env("MOPT_RAYS", ""), outf = env("MOPT_OUT", ""), arms_s = env("MOPT_ARMS", ""), kind = env("MOPT_KIND", "");
     std::string outp = outf; { const size_t at = outp.find("PID"); if (at != std::string::npos) outp.replace(at, 3, std::to_string((long)getpid())); }   // the stage gate runs several cases with one environment
     const unsigned W = (unsigned)atoi(env("MOPT_W", "16").c_str()); const int reps = atoi(env("MOPT_REPS", "5").c_str());
-    if (kind != "base" && kind != "ind" && kind != "seq") { fprintf(stderr, "mopt: MOPT_KIND\n"); return 2; }
+    if (kind != "base" && kind != "ind" && kind != "seq" && kind != "indc") { fprintf(stderr, "mopt: MOPT_KIND\n"); return 2; }
     std::vector<Ray8> rays; { FILE *f = fopen(rf.c_str(), "rb"); if (!f) { fprintf(stderr, "mopt: MOPT_RAYS %s\n", rf.c_str()); return 2; } fseek(f, 0, SEEK_END); rays.resize(ftell(f) / sizeof(Ray8)); fseek(f, 0, SEEK_SET); if (fread(rays.data(), sizeof(Ray8), rays.size(), f) != rays.size()) return 2; fclose(f); }
     const unsigned n = (unsigned)rays.size(); if (!n || n > MOPT_CAP) { fprintf(stderr, "mopt: ray count %u\n", n); return 2; }
     FILE *jf = fopen(outp.c_str(), "wx"); if (!jf) { fprintf(stderr, "mopt: refusing to overwrite %s\n", outp.c_str()); return 2; }
@@ -140,6 +140,7 @@ static int opt_main(OptCtx &C)
                 stamp(1); if (type >= 0) { size_t z = sort_bytes; CK(cub::DeviceRadixSort::SortPairs(d_tmp, z, k0, k1, v0, didx, (int)n, lo, hi)); }   // the sorted indices land where the kernel reads them
                 stamp(2); trace(din); stamp(3); CK(cudaEventSynchronize(m[3])); if (r) { e2e.push_back(between(0, 3)); for (int q = 0; q < 3; ++q) st[q].push_back(between(q, q + 1)); } }
             check(dout, nullptr, kind == "seq", wrong, ties, unf);
+            if (getenv("MOPT_DUMPREC")) { std::vector<uint4> o(n); CK(cudaMemcpy(o.data(), dout, 16ull * n, cudaMemcpyDeviceToHost)); FILE *df = fopen(getenv("MOPT_DUMPREC"), "wbx"); if (!df) return 2; fwrite(o.data(), 16, n, df); fclose(df); }   // OxGap_1: raw records {hit, prim, t, rounds left}
             snprintf(extra, sizeof extra, ", \"key_ms\": %.4f, \"sort_ms\": %.4f, \"trace_ms\": %.4f, \"bits\": %d", med(st[0]), med(st[1]), med(st[2]), hi - lo); emit(arm);
         } else if (arm == "words") {   // hit and miss check, one warp: print every lane's record
             if (n != 32) return 2;
