@@ -13,3 +13,9 @@ Steady state: persistent loop kernel that stores nothing per ray (build --coal -
 6. Rays in service at saturation (saturated rate times one warp unloaded latency): 100 to 300 per TPC (F90 measured about 160 on a short query).
 7. Beyond the knee latency grows linearly with W; steady state latency equals W x 32 / throughput by construction (derived, not independent).
 8. All results exact against OptiX; no fault.
+
+## Added 2026-12-09, before any par:256:s run of this sweep
+The 64 triangle BVH is 5,504 bytes, not the 17 KB the task named; the 17 KB scene is par:256:s (F50, F505). The sweep is repeated on it (steady state and one shot, same placements).
+9. Saturated rate per TPC is 3 to 4.5 times lower than on par:64:s; pair over one SM 1.00 to 1.05; two TPCs 1.95 to 2.0.
+10. One SM reaches 90 percent of the plateau at W = 2 to 4.
+11. Rays in service (plateau rate times the L1 warm one warp round time): 70 to 130.

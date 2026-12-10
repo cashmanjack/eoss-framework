@@ -180,6 +180,22 @@ __device__ void compute_body(int parity, int limit, int half, const volatile int
 }
 template <int TYPE> __global__ void __maxnreg__(24) compute_k(int p, int lim, int hf, const volatile int *s, unsigned long long *i, unsigned long long *r, const uint4 *b, size_t n, unsigned wm) { compute_body<TYPE>(p, lim, hf, s, i, r, b, n, wm); }
 
+// F728 (--probe FILE): after every ttu_one launch, one thread times one L1 bypassing load of every 32 byte sector of the GAS, in random order. A short latency = the sector is in L2, i.e. the launch (flush first) brought it there.
+extern "C" __global__ void probe_k(const unsigned *g, const unsigned *ord, unsigned n, unsigned zero, unsigned *lat)
+{
+    unsigned acc = 0;
+    for (unsigned k = 0; k < n; ++k) {
+        const unsigned i = ((const volatile unsigned *)ord)[k];
+        unsigned long long c0, c1; unsigned v;
+        asm volatile("mov.u64 %0, %%clock64;" : "=l"(c0) :: "memory");
+        asm volatile("ld.global.cg.u32 %0, [%1];" : "=r"(v) : "l"(g + (size_t)i * 8) : "memory");
+        acc ^= v & zero;
+        asm volatile("mov.u64 %0, %%clock64;" : "=l"(c1) : "r"(acc) : "memory");
+        lat[i] = (unsigned)(c1 - c0);
+    }
+    if (acc == 0x12345678u) lat[0] = acc;
+}
+
 extern "C" __global__ void tlb_touch(const uint4 *p, size_t pages, unsigned *sink)   // q18: one line in each 2 MB page of a big buffer (translation pressure, almost no L2 traffic)
 {
     unsigned acc = 0; const size_t step = (2u << 20) / sizeof(uint4);
@@ -484,6 +500,7 @@ int main(int argc, char **argv)
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false, poke_leaf = false, poke_window = false, poke_pad = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
     bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    const char *probe_file = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
@@ -528,6 +545,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--lclock")) lclock = 1;   // HG_1: build_patch --lclock --slim --remap --loop binary: per lane clock start and end (words 88, 89 and 92, 93 of the record); the JSON warp_clk is [min start, max end] over the 32 lanes
         else if (!strcmp(argv[a], "--blockrays")) blockrays = 1;
         else if (!strcmp(argv[a], "--optix-clear")) optix_clear = true;   // F722: fill the OptiX output (32 bytes per ray) with 0x77 before every timed OptiX launch, as the quick loop does for ours
+        else if (!strcmp(argv[a], "--probe") && a + 1 < argc) probe_file = argv[++a];   // F728: L2 residency probe of every GAS sector after every launch (two passes: the second is the warm control). Raw u32 records: nsec, first probed sector, nsec latencies
         else if (!strcmp(argv[a], "--noclear")) noclear = true;   // --quick: fill the output with 0x77 before the first launch only (F722: the fill before every timed launch leaves 16 MB of dirty L2 lines)
         else if (!strcmp(argv[a], "--ray32")) ray32 = true;   // build_patch --ray32 binary (F722): compact ray array, 32 bytes per ray at byte 0x200 of the input (OptiX's own ray layout); words 0..95 of record 0 stay the lane invariant constants
         else if (!strcmp(argv[a], "--outer") && a + 1 < argc) outer = atoi(argv[++a]);   // build_patch --outer R binary: R records per lane (ray k G W 32 + lane of round k); needs --blockrays
@@ -1329,6 +1347,19 @@ int main(int argc, char **argv)
         if (e == cudaSuccess) e = comp || vic_sm >= 0 ? cudaEventSynchronize(ev_b) : cudaDeviceSynchronize();   // with the persistent compute kernel running, only wait for this launch
         if (e != cudaSuccess) break;
         const double w_after = now_s(); const unsigned long long c_after = csample();
+        if (probe_file) {
+            const unsigned nsec = (unsigned)(bs.outputSizeInBytes / 32); static unsigned *dord = nullptr, *dlat = nullptr; static std::mt19937 prg(4242);
+            if (!dord) { CK(cudaMalloc((void **)&dord, nsec * 4)); CK(cudaMalloc((void **)&dlat, nsec * 4)); }
+            std::vector<unsigned> ord(nsec), lat(nsec); for (unsigned q = 0; q < nsec; ++q) ord[q] = q; std::shuffle(ord.begin(), ord.end(), prg);
+            CK(cudaMemcpy(dord, ord.data(), nsec * 4, cudaMemcpyHostToDevice));
+            FILE *pf = fopen(probe_file, it == 0 ? "wbx" : "ab"); if (!pf) { perror("probe file"); return 4; }
+            for (int pp = 0; pp < 2; ++pp) {
+                probe_k<<<1, 1>>>((const unsigned *)gas, dord, nsec, 0u, dlat); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+                CK(cudaMemcpy(lat.data(), dlat, nsec * 4, cudaMemcpyDeviceToHost));
+                fwrite(&nsec, 4, 1, pf); fwrite(&ord[0], 4, 1, pf); fwrite(lat.data(), 4, nsec, pf);
+            }
+            fclose(pf);
+        }
         float launch_ms = 0; CK(cudaEventElapsedTime(&launch_ms, ev_a, ev_b));
         char cinfo[400] = ""; if (comp) snprintf(cinfo, sizeof cinfo, ", \"citers\": %llu, \"cwin_s\": %.6f, \"clat_cyc\": %llu, \"clat_n\": %llu", c_after - c_before, w_after - w_before, clat_s - lat_b[0], clat_n - lat_b[1]);
         { const size_t cl = strlen(cinfo); snprintf(cinfo + cl, sizeof cinfo - cl, ", \"t0\": %.6f, \"t1\": %.6f", w_before, w_after); }   // Conc_1 clock sampling: CLOCK_MONOTONIC stamps of this launch
