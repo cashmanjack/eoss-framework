@@ -31,3 +31,10 @@ Predictions:
 - R2 (0.65): trace time changes by less than 8 percent in either direction for every arm on 8,000,000; on 32,000,000 the repacked tree is 0 to 10 percent faster for gathered sorted rays.
 - R3 (0.7): DRAM bytes read change by less than 10 percent (a ray touches the same 128 byte lines; only their neighbours change).
 - R4 (0.6): the one round kernel on 71 even SMs alone is not available; the 216 round kernel on 71 even SMs is within 0.90 to 1.0 times the speed of 108 rounds on all 142 (the RT unit is per TPC).
+
+## Task 4 (part): heavy clustered Porto and where its stragglers come from (before any run of it)
+Workload (b): Porto 1M, the same 65,536 queries, radius 4 times F730's (CPU sample of 400 queries: candidates in the box mean 165, p99 945, max 2,229). Existing Warp_1 kernels only (exact against the CPU); no new SASS.
+Predictions:
+- H1 (0.6): warp duration still correlates more with the largest session count of its lanes than with the largest neighbor count.
+- H2 (0.55): persistent warps gain more on (b) than the 1.24 times they gained on (a).
+- H3 (0.65): max over median warp duration on (b) is above 2.
