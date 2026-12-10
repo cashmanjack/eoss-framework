@@ -586,12 +586,13 @@ def check(path):
         brs_l = [i for i, b in enumerate(body[:ex]) if low12(b) in (0x947, 0x949, 0x943)]
         top, lb = meta['loop_top'], meta['loop_bra']
         inr = meta.get('inner')   # (inner_top, inner_bra, bssy, bsync): the count loop of the inline test (F451)
-        ok('L1 exactly one branch before EXIT: a backward @P4 BRA after the group to the NOP with stall 15 right before TTUOPEN, which is also B12 s NOP; with an inner count loop exactly one more backward @P3 BRA to the loop top, inside the post session code',
+        wp = meta.get('warp')
+        wp or ok('L1 exactly one branch before EXIT: a backward @P4 BRA after the group to the NOP with stall 15 right before TTUOPEN, which is also B12 s NOP; with an inner count loop exactly one more backward @P3 BRA to the loop top, inside the post session code',
            brs_l == ([inr[1], lb] if inr else [lb]) and (not inr or (low12(body[inr[1]]) == 0x947 and pred(body[inr[1]]) == (3, 0) and g + GL <= inr[0] < inr[1] < lb and inr[1] + 1 + sbo(body[inr[1]]) // 16 == inr[0])) and low12(body[lb]) == 0x947 and pred(body[lb]) == (4, 0) and lb > g + GL and lb + 1 + sbo(body[lb]) // 16 == top == g - 1 and low12(body[top]) == 0x918 and stall(body[top]) == 15, (brs_l, lb, top, g))
         pex = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x94d]
-        ok('L2 no BSSY, BSYNC, barrier, atomic or call before the final EXIT; no other EXIT unless the lane mask build has its one', not any(low12(b) in (0xb1d, 0x98e, 0x9a8, 0x943) for b in body[:ex]) and (len(pex) == (1 if meta.get('lane0') else 0)), pex)
+        wp or ok('L2 no BSSY, BSYNC, barrier, atomic or call before the final EXIT; no other EXIT unless the lane mask build has its one', not any(low12(b) in (0xb1d, 0x98e, 0x9a8, 0x943) for b in body[:ex]) and (len(pex) == (1 if meta.get('lane0') else 0)), pex)
         bs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x945]; by = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x941]
-        ok('L2b convergence barrier: none, or (with the inner count loop) exactly one BSSY before the loop top and one BSYNC right after the inner branch, the BSSY target being the instruction after the BSYNC, all after the CLOSE and before the outer branch',
+        wp or ok('L2b convergence barrier: none, or (with the inner count loop) exactly one BSSY before the loop top and one BSYNC right after the inner branch, the BSSY target being the instruction after the BSYNC, all after the CLOSE and before the outer branch',
            (not inr and not bs and not by) or (inr is not None and len(bs) == 1 and len(by) == 1 and bs[0] == inr[2] and by[0] == inr[3] and g + GL <= bs[0] < inr[0] and by[0] == inr[1] + 1 and bs[0] + 1 + sbo(body[bs[0]]) // 16 == by[0] + 1 and by[0] < lb), (bs, by))
         if meta.get('lane0'):   # M1 (Jack 2026-11-24): only lane 0 of the warp runs: S2R SR_TID.X, then ISETP.NE P1 = (tid != 0), then @P1 EXIT, all before any load and any TTU instruction
             pi = pex[0] if pex else -1; first_ttu = min([i for i, b in enumerate(body) if low12(b) in TTU] or [ex]); first_ld = min([i for i, b in enumerate(body) if low12(b) == 0x981] or [ex])
@@ -642,12 +643,56 @@ def check(path):
                and not any(((W(b) >> lo) & 0xff) in set(r + j for r in dst for j in range(4)) | set(range(144, 152)) for b in body if low12(b) in TTU for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ())), wl)
         k4 = bool(meta.get('knn4'))
         pl = [i for i in ldgs if fb(body[i], 24) in (96, 100)]
-        ok('L5 loads: through the in pointer R92 or, in the inline test only, the record pointer R96 and the point pointer R100 (predicated @P4; a knn4 build: exactly four loads through R100, offsets 0 16 32 48 into R72 R76 R84 R104, predicated @P1 @P2 @P5 @P6, inside the inner loop)',
+        wp or ok('L5 loads: through the in pointer R92 or, in the inline test only, the record pointer R96 and the point pointer R100 (predicated @P4; a knn4 build: exactly four loads through R100, offsets 0 16 32 48 into R72 R76 R84 R104, predicated @P1 @P2 @P5 @P6, inside the inner loop)',
            all(fb(body[i], 24) in (92, 96, 100) for i in ldgs) and (all(pred(body[i]) == (4, 0) for i in pl) if not k4 else
            [(fb(body[i], 24), (W(body[i]) >> 40) & 0xffffff, fb(body[i], 16), pred(body[i])) for i in pl] == [(100, 16 * k, d, (p, 0)) for k, (d, p) in enumerate(zip((72, 76, 84, 104), (1, 2, 5, 6)))]
            and all(inr[0] <= i < inr[1] for i in pl)), sorted(set(fb(body[i], 24) for i in ldgs)))
         ok('L6 the loop body between the CLOSE and the branch has no TTU instruction and no backward branch; exactly one session in the binary',
            not any(low12(b) in TTU for b in body[g + 19:ex]) and (meta['stage'] == 0 or len([1 for b in body if low12(b) in TTU]) == 19), '')
+    if meta.get('rtnn') and meta.get('warp'):   # W rules (2026-12-09, Warp_1): persistent warps that take chunks of 32 queries from an atomic counter around the session loop
+        from ttu.rehost import asm as AS
+        wp = meta['warp']; fb = lambda b, lo: (W(b) >> lo) & 0xff; imm32 = lambda b: (W(b) >> 32) & 0xffffffff
+        same = lambda b, c: (W(b) & ((1 << 105) - 1)) == (W(c) & ((1 << 105) - 1))   # everything but the control word
+        waits = lambda i: low12(body[i]) == 0x918 and wt(body[i]) == 0x3f
+        top, lb, ct = meta['loop_top'], meta['loop_bra'], wp['chunk_top']; inr = meta.get('inner')
+        brs = [i for i, b in enumerate(body[:ex]) if low12(b) in (0x947, 0x949, 0x943)]
+        tg = lambda i: i + 1 + sbo(body[i]) // 16
+        ok('W1 exactly five branches before EXIT, in this order: two forward @P1 to the EXIT, the inner @P3 to its loop top, the session @P4 to the stall 15 NOP before TTUOPEN, one unconditional back to the chunk top (a NOP waiting on all) right before the EXIT',
+           inr is not None and len(brs) == 5 and all(low12(body[i]) == 0x947 for i in brs) and [pred(body[i]) for i in brs] == [(1, 0), (1, 0), (3, 0), (4, 0), (7, 0)]
+           and brs[0] < brs[1] < g < brs[2] < brs[3] < brs[4] == ex - 1 and tg(brs[0]) == ex and tg(brs[1]) == ex and brs[2] == inr[1] and tg(brs[2]) == inr[0] and brs[3] == lb and tg(lb) == top == g - 1 and stall(body[top]) == 15
+           and tg(brs[4]) == ct and ct < brs[0] and waits(ct) and waits(brs[4] - 1), (brs, [tg(i) for i in brs]))
+        bs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x945]; by = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x941]
+        ok('W2 two convergence barriers: B1 from before the session loop (set after the chunk exits) to the instruction right after the session branch, B0 around the inner loop; no BAR.SYNC, no call',
+           len(bs) == 2 and len(by) == 2 and inr is not None and bs == [wp['bssy1'], inr[2]] and by == [inr[3], wp['bsync1']] and fb(body[bs[0]], 16) & 15 == 1 and fb(body[by[1]], 16) & 15 == 1 and fb(body[bs[1]], 16) & 15 == 0 and fb(body[by[0]], 16) & 15 == 0
+           and brs[1] < bs[0] < top and by[1] == lb + 1 and tg(bs[0]) == by[1] + 1 and tg(bs[1]) == by[0] + 1 and g + 19 <= bs[1] < inr[0] and by[0] == inr[1] + 1
+           and not any(low12(b) in (0xb1d, 0x943) for b in body), (bs, by))
+        at = [i for i, b in enumerate(body) if low12(b) in (0x98a, 0x98c, 0x98e, 0x98d, 0x98f, 0x9a8, 0x9a9, 0x9aa, 0x38c, 0x38d, 0x3a8)]
+        sh_ = [i for i, b in enumerate(body) if low12(b) == 0x589]
+        sw = [i for i, b in enumerate(body[:ex]) if low12(b) not in (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d) and low12(b) not in TTU and fb(b, 16) == 11]
+        a_ = at[0] if at else 0
+        ok('W3 one atomic: ATOMG.E.ADD, @P1, [R18] += R96, after ISETP P1 = (R11 == 0) and R96 = 1, both with stall >= 4 before their wait (a shorter stall let the wait pass early); one SHFL (lane 0 to all, same register); R11 = R0 & 31 is written once, before the chunk top',
+           len(at) == 1 and low12(body[a_]) == 0x9a8 and ct < a_ < brs[0] and pred(body[a_]) == (1, 0) and fb(body[a_], 24) == 18 and fb(body[a_], 32) == 96 and fb(body[a_], 16) == 97
+           and same(body[a_ - 2], AS.isetp_imm(1, 'EQ', 11, 0)) and same(body[a_ - 1], AS.iadd3_imm(96, AS.RZ, 1))
+           and len(sh_) == 1 and a_ < sh_[0] < brs[0] and fb(body[sh_[0]], 16) == 97 and fb(body[sh_[0]], 24) == 97 and fb(body[sh_[0]], 32) == 255 and waits(a_ + 1) and waits(sh_[0] + 1) and stall(body[a_]) >= 4 and stall(body[sh_[0]]) >= 4
+           and len(sw) == 1 and sw[0] < ct and same(body[sw[0]], AS.lop3_imm(11, 0, 0x1f, AS.RZ, 0xC0)), (at, sh_, sw))
+        r18 = [i for i, b in enumerate(body[:ex]) if low12(b) not in (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d, 0x9a8) and low12(b) not in TTU and fb(b, 16) in (18, 19)]
+        ok('W4 the chunk number is bounded: ISETP.GE P1 R97, R98 (R98 = [R18 + 4], waited) then exit, ISETP.GE P1 R97, imm <= 2^20 then exit; R18 R19 are written only by two loads before the chunk top',
+           same(body[brs[0] - 1], AS.isetp_reg(1, 'GE', 97, 98)) and low12(body[brs[1] - 1]) in (0x80c, 0x40c) and fb(body[brs[1] - 1], 24) == 97 and 0 < imm32(body[brs[1] - 1]) <= 1 << 20
+           and same(body[brs[1] - 1], AS.isetp_imm(1, 'GE', 97, imm32(body[brs[1] - 1]))) and brs[1] == brs[0] + 2
+           and low12(body[brs[0] - 3]) == 0x981 and fb(body[brs[0] - 3], 16) == 98 and fb(body[brs[0] - 3], 24) == 18 and ((W(body[brs[0] - 3]) >> 40) & 0xffffff) == 4 and waits(brs[0] - 2)
+           and len(r18) == 2 and all(i < ct and low12(body[i]) == 0x981 for i in r18), (r18,))
+        wides = [i for i in range(ct, top) if low12(body[i]) in (0x625, 0x825)]
+        w5 = lambda i: low12(body[i]) not in (0x986, 0x918, 0x947, 0x945, 0x941, 0x94d, 0x20c, 0x80c) and (fb(body[i], 16) == 5 or (low12(body[i]) in (0x625, 0x825) and fb(body[i], 16) == 4))
+        def r5_is_4(i):   # the last write of R5 before wide i, inside this pass of the chunk loop, is R5 = 4
+            prev = [j for j in range(ct, i) if w5(j)]
+            return bool(prev) and same(body[prev[-1]], AS.iadd3_imm(5, AS.RZ, 4))
+        ok('W5 the two address IMAD.WIDE of a chunk each see their multiplier R5 = 4 written in the same pass (R5 is also the high word of the out pointer, which the second one writes)',
+           len(wides) == 2 and all(r5_is_4(i) for i in wides) and [fb(body[i], 16) for i in wides] == [94, 4], (wides, [fb(body[i], 16) for i in wides]))
+        ldgs = [i for i, b in enumerate(body[:ex]) if low12(b) == 0x981]
+        off = lambda i: (W(body[i]) >> 40) & 0xffffff
+        ok('W6 loads: constants through R92 (offsets < 384), the lane record through R94 (384..431), the chunk count and the counter address, and in the inline test only R96 / R100 (@P4)',
+           all((fb(body[i], 24) == 92 and off(i) < 384) or (fb(body[i], 24) == 94 and 384 <= off(i) < 432) or (fb(body[i], 24) == 18 and off(i) == 4 and fb(body[i], 16) == 98)
+               or (fb(body[i], 24) in (96, 100) and pred(body[i]) == (4, 0) and inr[0] <= i < inr[1]) for i in ldgs), sorted(set((fb(body[i], 24), off(i)) for i in ldgs)))
     if meta.get('rtnn') and meta.get('knn'):   # K rules (2026-12-04, kNN heap in registers; model/design_knn_rehost.md)
         inr = meta.get('inner'); top_i = meta['loop_top']
         kk = int(meta.get('knn_k', 16))   # heap entries (2026-12-06, Jack: from the build's metadata, default 16 = every earlier build). Layout: distances R128.., ids R(128+K).., three masks R(128+2K)..R(130+2K)
