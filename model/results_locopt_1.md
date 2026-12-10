@@ -57,3 +57,26 @@ Reading: giving each TPC its own region makes 71 regions live in L2 at once, whe
 Not done: the persistent queue form (per TPC atomic counter, %smid in the kernel) was not written; pinning was static. A queue would fix imbalance (at most 29 percent here), not the L2 width.
 
 Predictions: T1 missed (pinned K=1 is 1.5 times slower than flat, not within 0.95 to 1.10). T2 missed on its framing: slabs gain 1.58 times (8M) and 1.37 times (32M) over one slab, far above 10 and 25 percent, and still do not beat flat on 32M. T3 held. T4 held on 8M (7 percent), missed on 32M (68 percent).
+
+## Task 3(a): depth first repack of the GAS (F747). Exact, no gain.
+repack.h rewrites OptiX's tree in place before anything traverses it: [child group][own leaf blocks][subtrees]. Only +0x10, +0x18, +0x1c change. A leaf block shared by two nodes is copied for each
+(8M: 2,706,453 blocks written, 2,405,987 distinct; 32M: 10,779,384 and 9,526,507). One warp (soup 2,000 and 100,000) and every full launch: OptiX equal to the stored reference of the original tree, our kernels equal to OptiX.
+
+Trace ms, medians of 3 processes, original then repacked:
+
+| arm | 8M original | 8M repacked | 32M original | 32M repacked |
+|---|---|---|---|---|
+| OptiX, sort + gather | 1.726 | 1.728 | 2.697 | 2.817 |
+| gathered, 4 warps | 1.588 | 1.590 | 2.560 | 2.683 |
+| indirect sorted hits, 4 warps | 1.987 | 1.988 | 3.167 | 3.200 |
+| flat, 16 warps | 1.99 | 2.01 | 4.49 | 4.68 |
+| pinned K=32, 16 warps | 1.95 | 1.97 | 5.07 | 5.26 |
+
+ncu (gathered, 4 warps): DRAM read 0.74 to 0.78 GB (8M) and 2.01 to 2.14 GB (32M), L2 hit 90.8 to 90.3 and 80.9 to 79.8 percent. TLB counters were not found in ncu's metric list and were not read.
+Reading: the extra DRAM traffic is about what the 10 to 13 percent duplicated leaf blocks would add; adjacency bought nothing measurable. This repack is not a test of an inline layout without duplicates.
+
+## Task 3(b): sibling SM prefetcher. Not built.
+Control only: the scheduled kernel on 71 blocks (the even SMs, one per TPC, 216 rounds) against 142 blocks (108 rounds), trace ms: 8M 2.48 against 1.99, 32M 4.32 against 4.49 (repacked 2.51 against 2.01, 4.54 against 4.68).
+Why not built: its two preconditions failed. The chunk pinned order it would follow does not beat the unpinned order (task 2), and the repacked layout it would stream does not beat OptiX's (3a). The pinned runs miss L2 for want of capacity, where a prefetcher adds traffic. This is a decision from the gates, not a measurement of a prefetcher.
+
+Predictions for task 3: R1 held. R2 held in size, missed in sign on 32M (4 to 5 percent slower, not faster). R3 held. R4 missed on 8M (0.80 of the 142 block speed, not 0.90 to 1.0).
