@@ -14,8 +14,8 @@ ENV['PATH'] = ENV['CUDA_HOME'] + '/bin:' + ENV['PATH']; ENV['LD_LIBRARY_PATH'] =
 BUILD = {'one': ['--clock', '--sync', '--gtime', '--smfilter', '--remap', '--compact-out', '--regs', '64', '--max-out', '61'],
          'steady': ['--slim', '--remap', '--compact-out', '--regs', '96', '--max-out', '61', '--loop', '32', '--outer', str(R), '--stride', '0', '--same-record', '--coal', '--hoist', '--lean-ld', '--sumonly', '--smfilter']}
 PLACE = {'sm': ('0,0', [0]), 'tpc': ('0,1', [0, 1]), 'two': ('0,2', [0, 2])}
-SCENE = 'par:64:s'
-RAY = {'par:64:s': (0., 0., -2.), 'par:1024:s': (0., 0., -2.), 'tri1': (0., 0., -1.)}   # +z; par: miss through every box, tri1: hit
+SCENE = os.environ.get('INFLIGHT_SCENE', 'par:64:s')
+RAY = {'par:64:s': (0., 0., -2.), 'par:256:s': (0., 0., -2.), 'par:1024:s': (0., 0., -2.), 'tri1': (0., 0., -1.)}   # +z; par: miss through every box, tri1: hit
 W_ONE = [1, 2, 4, 6, 8, 12, 16, 24, 32]; W_STEADY = [1, 2, 4, 6, 8, 12, 16, 20]
 
 
@@ -115,7 +115,8 @@ def steady_point(scene, place, W, label, secs):
     if secs:
         e = json.loads([l for l in so.splitlines() if l.startswith('ENERGY ')][0][7:])
         rays = e['launches'] * want * R
-        r.update(launches=e['launches'], s=e['s'], mhz=e['sm_mhz_mean'], rays_per_s=rays / e['s'], thr=rays / e['s'] / (e['sm_mhz_mean'] * 1e6))
+        mhz = e['sm_mhz_mean'] or e['sm_mhz_end']   # the mean is sampled every 400 launches only: 0 for long launches, then the clock at the end of the window
+        r.update(launches=e['launches'], s=e['s'], mhz=mhz, mhz_from='mean' if e['sm_mhz_mean'] else 'end', rays_per_s=rays / e['s'], thr=rays / e['s'] / (mhz * 1e6))
         r['lat_little'] = want / n * n / r['thr']   # cycles: warps in flight x 32 / throughput, per warp query
     for f in (fin, ref): os.remove(f)
     return r
@@ -129,7 +130,7 @@ def small():
 
 def sweep(kind, procs, secs):
     ws = W_ONE if kind == 'one' else W_STEADY
-    fn = '%s/%s_sweep_%s.jsonl' % (RAW, kind, stamp()); f = open(fn, 'x')
+    fn = '%s/%s_sweep_%s_%s.jsonl' % (RAW, kind, SCENE.replace(':', ''), stamp()); f = open(fn, 'x')
     for ps in range(procs):
         pts = [(p, W) for W in ws for p in PLACE]
         for p, W in (pts if ps % 2 == 0 else pts[::-1]):

@@ -13,7 +13,7 @@ VENV = os.path.expanduser('~/eoss/.venv/bin/python'); WRAP = os.path.join(S3, 'r
 TOP = '/dev/shm/f727'; RAW = TOP + '/pf'; B = TOP + '/pfb'
 ENV = dict(os.environ, TTU_GPU='1', CUDA_HOME=os.path.expanduser('~/opt/cuda-12.8')); ENV.pop('CUDA_VISIBLE_DEVICES', None)
 ENV['PATH'] = ENV['CUDA_HOME'] + '/bin:' + ENV['PATH']; ENV['LD_LIBRARY_PATH'] = ENV['CUDA_HOME'] + '/lib64:' + ENV.get('LD_LIBRARY_PATH', '')
-SCENE = {'tri': 'grid:2500', 'chain': 'boxov:4096'}; REPS = 20; L2_MAX = 500   # probe latency below this = L2 (checked against both controls)
+SCENE = {'tri': 'grid:2500', 'chain': 'boxov:4096'}; REPS = 20; L2_MAX = 720   # probe latency below this = L2: set from the first controls (warm 516 to 632 cycles, cold 830 and up)
 
 
 def stamp(): return time.strftime('%Y%m%dT%H%M%S') + '_%06d' % (time.time_ns() // 1000 % 1000000)
@@ -223,7 +223,7 @@ def tri():
     pick = json.load(open(RAW + '/rays.json')); fn = '%s/tri_%s.jsonl' % (RAW, stamp()); f = open(fn, 'x')
     for k in ('R0', 'R1', 'R2', 'R3'):
         for s in (0, 1):
-            r = tri_run('tri_%s_s%d' % (k, s), k, pick, s, REPS); f.write(json.dumps(r) + '\n'); f.flush()
+            r = tri_run('tri_%s_s%d' % (k, s), k, pick, s, REPS); f.write(json.dumps(r, default=lambda v: v.item()) + "\n"); f.flush()
             print({x: r[x] for x in r if x not in ('raw', 'probe', 'gas', 'visited_node_sectors', 'expected_block_sectors')}, flush=True)
     print('raw', fn)
 
@@ -233,7 +233,7 @@ def chain():
     for ps in range(2):
         pts = [(D, st, v, s) for D in (4, 8, 12) for st in (1, 32) for v in ('miss', 'hit') for s in (0, 1)]
         for D, st, v, s in (pts if ps == 0 else pts[::-1]):
-            r = chain_run('chain_d%d_x%d_%s' % (D, st, v), D, st, v, s, REPS); r['proc'] = ps; f.write(json.dumps(r) + '\n'); f.flush()
+            r = chain_run('chain_d%d_x%d_%s' % (D, st, v), D, st, v, s, REPS); r['proc'] = ps; f.write(json.dumps(r, default=lambda v: v.item()) + "\n"); f.flush()
             print('D%d stride %4d B %-4s s%d: %.0f cycles, chain resident %s, +128 %s, -128 %s, other %s, control warm %.2f cold med %.0f' % (D, 128 * st, v, s, r['cycles_med'], min(r['chain_resident']), r['next128'], r['prev128'], r['other_resident'][:8], r['control']['warm_frac_l2'], r['control']['cold_med']), flush=True)
     print('raw', fn)
 
