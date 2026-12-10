@@ -52,3 +52,21 @@ b = origin bits per axis, k = octahedral bits per axis. "Below origin" = directi
 - No origin plus direction key is faster than the 3D key by more than noise end to end (3.49 against 3.51; sorted output 3.00 against 2.99). The best trace gain is 2 percent and costs a third radix pass.
 - Putting direction above the origin is far worse (2 to 4.5 times the trace).
 - Scored: R1 to R4 held.
+
+## Task 4: Rungholt, 5,730,048 depth 3 bounce rays in camera pixel order (F440 set), 6.7 M triangles, indexed kernels
+Median of 3 processes; every arm exact (0 wrong, 0 ties). The 6D key is the best of task 3 on the soup (octahedral k=2 below origin b=4); it was not tuned for this scene.
+
+| arm | keygen | sort | trace | total | against our natural |
+|---|---|---|---|---|---|
+| OptiX, natural order | | | | 0.87 | 0.66 |
+| ours, natural, hits[idx] / sorted output | | | 1.33 / 1.32 | 1.33 / 1.32 | 1.00 |
+| ours, 6D key, hits[idx] | 0.23 | 0.18 | 1.30 | 1.71 | 1.28x slower |
+| ours, 6D key, sorted output | 0.22 | 0.18 | 1.21 | 1.62 | 1.22x slower |
+| ours, 3D key, hits[idx] / sorted output | 0.23 / 0.22 | 0.18 | 1.27 / 1.20 | 1.69 / 1.61 | 1.27 / 1.22x slower |
+
+- On coherent rays sorting loses: the trace gets only 2 to 9 percent faster and the key and sort cost 0.40 ms.
+- OptiX in natural order is 1.5 times faster than our kernel in natural order here, so against OptiX the sorted pipeline is 1.9 to 2.0 times slower. Why our kernel is slower on this scene was not investigated.
+- Scored: S1, S2, S3 held; S4 missed (the sorted trace is slightly faster than natural).
+
+## What is left of the data movement (soup)
+F688's pipeline spends 2.9 of its 4.9 to 5.06 ms outside the trace. The indexed sorted output pipeline takes 2.99 ms: 0.58 key and sort, 2.41 trace, against 2.01 ms for tracing already gathered rays. The remaining cost is the key and sort and 0.4 ms of random ray reads (plus 0.5 ms of random hit writes if hits must be in ray order). Origin bounds for the key are computed once on the host and not timed, as in F688. One GPU, two scenes.
