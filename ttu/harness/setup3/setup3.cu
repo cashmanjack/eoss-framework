@@ -760,7 +760,7 @@ int main(int argc, char **argv)
     if (!gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; }
 
     if (sm75 && (!ias || sm120)) { fprintf(stderr, "--sm75: only with --ias (the SM75 IAS group)\n"); return 2; }
-    if (ias && (slim || !sched.empty() || resume || start_off >= 0 || use_path || start_file || loopk || outer != 1 || !compute_opt.empty() || thrash || !wact.empty() || active != 32 || passes != 1 || energy_s > 0)) { fprintf(stderr, "--ias: plain launches only\n"); return 2; }
+    if (ias && (slim || !sched.empty() || (resume && !sm75) || start_off >= 0 || use_path || start_file || loopk || outer != 1 || !compute_opt.empty() || thrash || !wact.empty() || active != 32 || passes != 1 || energy_s > 0)) { fprintf(stderr, "--ias: plain launches only\n"); return 2; }
     // --ias: one instance of the GAS (identity transform) under an IAS
     CUdeviceptr iasbuf = 0; OptixTraversableHandle ih = 0; size_t ias_size = 0; unsigned long long ias_off = 0;
     if (ias) {
@@ -1561,7 +1561,71 @@ int main(int argc, char **argv)
         fprintf(jf, "], \"cands_status\": \"%s\"", cudaGetErrorString(e));
         printf("cands: %s, %d traversal(s)\n", cudaGetErrorString(e), cands);
     }
-    if (resume > 0 && !cands && e == cudaSuccess && blocks == 1) {
+    // ---- resume on the SM75 IAS group (2026-12-14, Q1): rule read from the live SM75 OptiX code (IAS pipeline dump 0xa860 .. 0xaf90, loop branch back to 0xa5a0).
+    // Answer of a session: hit R3 (0x320 high), t = |R41|, u = |R24|, v = R25, prim | kind R40, pending words R42..R53 (TTULD 0x380, 0x3C0, 0x3D0).
+    // Another session iff R43 != 0, and on a no-triangle answer (R25 < 0) additionally f < 3, f + g < 3 and (R25 & 0xfe000000) != 0xe0000000 with f = R43[27:25], g = R43[29:28].
+    // Next query: P0 false (R90 = 1), 0x100 = {R42:R43, R44:R45'} with R45' = R45, after a triangle answer (R25 >= 0) R2's top 4 bits (0x320 low) over R45; 0x180 = {R46:R47, R48:R49};
+    // 0x190 = {R50:R51, R52:R53}; tmax = best t. Terminate-on-first-hit flag is 0 in our queries. Custom or instance answers (R40 > 0xbfffffff) are not covered: stop.
+    if (resume > 0 && sm75 && ias && e == cudaSuccess && blocks == 1 && warps == 1) {
+        std::vector<unsigned> cur = in, prev = out;
+        std::vector<int> nq(LANES, 1), done(LANES, 0); std::vector<unsigned> bt(LANES, 0xffffffffu), bp(LANES, 0), bu(LANES, 0), bv(LANES, 0), bface(LANES, 0);
+        bool unsupported = false;
+        auto pend = [](const unsigned *Q) {
+            if (!Q[43]) return false;
+            if ((int)Q[25] >= 0) return true;
+            const unsigned f = (Q[43] >> 25) & 7u, g = (Q[43] >> 28) & 3u;
+            return f < 3u && f + g < 3u && (Q[25] & 0xfe000000u) != 0xe0000000u;
+        };
+        auto absf = [](unsigned u) { u &= 0x7fffffffu; float f; memcpy(&f, &u, 4); return f; };
+        auto take = [&](unsigned i, const unsigned *Q) {
+            if (!Q[3]) return;
+            if (Q[40] > 0xbfffffffu) { unsupported = true; return; }
+            if (bt[i] == 0xffffffffu || absf(Q[41]) < absf(bt[i])) { bt[i] = Q[41] & 0x7fffffffu; bp[i] = Q[40] & 0x1fffffffu; bu[i] = Q[24] & 0x7fffffffu; bv[i] = Q[25]; bface[i] = Q[24] >> 31; }
+        };
+        for (unsigned i = 0; i < LANES; ++i) { take(i, &prev[i * N]); done[i] = !pend(&prev[i * N]); }
+        fprintf(jf, ",\n \"sm75_resume\": [");
+        int round = 0;
+        for (; round < resume && !unsupported; ++round) {
+            bool any = false; for (unsigned i = 0; i < LANES; ++i) any |= !done[i];
+            if (!any) break;
+            for (unsigned i = 0; i < LANES; ++i) {
+                unsigned *R = &cur[i * N]; const unsigned *Q = &prev[i * N];
+                if (done[i]) { memcpy(R, &in[i * N], 4 * N); R[17] = 0u; continue; }   // finished lane: a fresh query with tmax 0 (answer ignored)
+                R[2] = Q[42]; R[3] = Q[43]; R[6] = Q[44]; R[7] = (int)Q[25] >= 0 ? (Q[2] & 0xf0000000u) | (Q[45] & 0x0fffffffu) : Q[45];   // 0x100
+                R[24] = Q[46]; R[25] = Q[47]; R[40] = Q[48]; R[41] = Q[49];                                                                 // 0x180
+                R[26] = Q[50]; R[27] = Q[51]; R[46] = Q[52]; R[47] = Q[53];                                                                 // 0x190
+                R[17] = bt[i] != 0xffffffffu ? bt[i] : in[i * N + 17];
+                R[90] = 1;   // P0 false
+            }
+            CK(cudaMemcpy(din, cur.data(), cur.size() * 4, cudaMemcpyHostToDevice));
+            std::vector<unsigned> fill(out.size(), 0x77777777u), o(out.size());
+            CK(cudaMemcpy(dout, fill.data(), fill.size() * 4, cudaMemcpyHostToDevice));
+            ttu_one<<<1, LANES>>>(din, dout);
+            e = cudaGetLastError(); if (e == cudaSuccess) e = cudaDeviceSynchronize();
+            if (e != cudaSuccess) break;
+            CK(cudaMemcpy(o.data(), dout, o.size() * 4, cudaMemcpyDeviceToHost));
+            fprintf(jf, "%s{\"round\": %d, \"lanes\": [", round ? ", " : "", round + 1);
+            int active = 0, still = 0;
+            for (unsigned i = 0; i < LANES; ++i) {
+                const unsigned *Q = &o[i * N];
+                if (done[i]) { fprintf(jf, "%snull", i ? "," : ""); continue; }
+                if (Q[84] == 0x77777777u) { fprintf(stderr, "lane %u did not store\n", i); e = cudaErrorUnknown; }
+                ++active; ++nq[i]; take(i, Q); done[i] = !pend(Q); still += !done[i];
+                fprintf(jf, "%s[%u,%u,%u,%u,%u,%u,%u]", i ? "," : "", Q[3], Q[24], Q[25], Q[40], Q[41], Q[43], Q[2]);
+            }
+            fprintf(jf, "], \"active\": %d, \"still_pending\": %d}", active, still);
+            prev = o;
+            if (e != cudaSuccess) break;
+        }
+        fprintf(jf, "],\n \"sm75_status\": \"%s\", \"sm75_unsupported\": %d, \"sm75_rounds\": %d,\n \"sm75_queries\": [", cudaGetErrorString(e), unsupported ? 1 : 0, round);
+        for (unsigned i = 0; i < LANES; ++i) fprintf(jf, "%s%d", i ? "," : "", done[i] ? nq[i] : -nq[i]);
+        fprintf(jf, "],\n \"sm75_best\": [");
+        for (unsigned i = 0; i < LANES; ++i) fprintf(jf, "%s[%u,%u,%u,%u,%u]", i ? "," : "", bt[i], bp[i], bu[i], bv[i], bface[i]);
+        fprintf(jf, "]");
+        size_t ndone = 0; int maxq = 0; for (unsigned i = 0; i < LANES; ++i) { ndone += done[i]; maxq = std::max(maxq, nq[i]); }
+        printf("sm75 resume: %s, %d round(s), %zu of %u lanes finished, max queries per lane %d%s\n", cudaGetErrorString(e), round, ndone, LANES, maxq, unsupported ? " UNSUPPORTED answer kind" : "");
+    }
+    if (resume > 0 && !sm75 && !cands && e == cudaSuccess && blocks == 1) {
         auto pend = [](const unsigned *R) { return (R[56] | R[57] | R[58] | R[59] | R[60] | R[61] | R[70] | R[71]) != 0; };
         auto absf = [](unsigned u) { u &= 0x7fffffffu; float f; memcpy(&f, &u, 4); return f; };
         std::vector<unsigned> cur = in, prev = out;
