@@ -4,7 +4,7 @@
 //     MODE  ca     warm up and time in the same kernel, loads may use L1 (ld.global.ca)
 //           cg     same, loads bypass L1 (ld.global.cg)
 //           cross  warm up in one launch (ca), time in the next launch without warm up (ca)
-//           cold   read 256 MB, then time without warm up (ca)
+//           cold   read 256 MB (env CHASE_FLUSH_MB to change), then time without warm up (ca)
 //           thrash:K  one warp: lane 0 warms the chase, then every lane does K L1 allocating loads at
 //                     buf + 128 lane + 4096 k (the Setup_3 --thrash pattern), then lane 0 times the chase
 //           evict:KB  warm the chase, then walk a second random chain over KB kilobytes twice, then time
@@ -107,7 +107,8 @@ int main(int argc, char **argv)
     CK(cudaMemcpy(a, h.data(), words * 4, cudaMemcpyHostToDevice));
     const unsigned n = (unsigned)std::min<size_t>(lines, 20000);   // timed loads per launch
     const unsigned warm = (unsigned)std::min<size_t>(2 * lines, 4000000);
-    const size_t fn = (256u << 20) / sizeof(uint4); uint4 *fbuf = nullptr;
+    const char *fe = getenv("CHASE_FLUSH_MB"); const size_t flush_mb = fe ? strtoull(fe, 0, 10) : 256;   // cold flush size (default 256 MB; 2026-12-14: 32 MB on the 6 GB RTX 2060)
+    const size_t fn = (flush_mb << 20) / sizeof(uint4); uint4 *fbuf = nullptr;
     const bool cold = !strcmp(mode, "cold"), cross = !strcmp(mode, "cross"), cg = !strcmp(mode, "cg");
     const bool thr = !strncmp(mode, "thrash:", 7); const unsigned kl = thr ? atoi(mode + 7) : 0;
     const bool ev = !strncmp(mode, "evict:", 6); const size_t ekb = ev ? strtoull(mode + 6, 0, 10) : 0;
@@ -125,7 +126,7 @@ int main(int argc, char **argv)
     if (thr) { if (kl > 1024) { fprintf(stderr, "K <= 1024\n"); return 2; } CK(cudaMalloc(&tb, 4u << 20)); CK(cudaMemset(tb, 0, 4u << 20)); }
     if (cold) { CK(cudaMalloc(&fbuf, fn * sizeof(uint4))); CK(cudaMemset(fbuf, 1, fn * sizeof(uint4))); }
     FILE *jf = fopen(argv[3], "w");
-    fprintf(jf, "{\"smem\": %d, \"size_kb\": %zu, \"mode\": \"%s\", \"lines\": %zu, \"timed_loads\": %u, \"cycles_per_load\": [", smem, kb, mode, lines, n);
+    fprintf(jf, "{\"smem\": %d, \"size_kb\": %zu, \"mode\": \"%s\", \"lines\": %zu, \"timed_loads\": %u, \"flush_mb\": %zu, \"cycles_per_load\": [", smem, kb, mode, lines, n, cold ? flush_mb : (size_t)0);
     for (int rep = 0; rep < 11; ++rep) {
         unsigned start = 0;
         if (cross) { chase<false><<<1, 1>>>(a, 0, 0, warm, cyc, sink); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }

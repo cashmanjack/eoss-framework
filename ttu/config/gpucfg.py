@@ -43,26 +43,43 @@ def gpus():
     return out
 
 
+def _owner(pid):
+    try: return subprocess.run(['ps', '-o', 'user=', '-p', str(pid)], capture_output=True, text=True).stdout.strip() or '?'
+    except Exception: return '?'
+
+
 def users(index):
-    """(compute process pids, graphics process names) on this GPU."""
-    bus = [g['bus'] for g in gpus() if g['index'] == index][0]
-    comp = [x for x in _smi('-i', str(index), '--query-compute-apps=pid', '--format=csv,noheader').splitlines() if x.strip()]
+    """(compute process pids, graphics clients) on this GPU; graphics clients are (pid, user) pairs of type G rows.
+    Process table row: | GPU GI CI PID Type Name Mem |, so the type is the 6th token (t[5]), the PID t[4].
+    (Fixed 2026-12-14, laptop: the old parse read the PID column as the type and so never found a G row on any driver.)"""
+    comp = [x.strip() for x in _smi('-i', str(index), '--query-compute-apps=pid', '--format=csv,noheader').splitlines() if x.strip()]
     gfx = []
-    for ln in _smi('-i', str(index)).splitlines():   # the process table: type G (graphics) rows
+    for ln in _smi('-i', str(index)).splitlines():
         t = ln.split()
-        if len(t) >= 6 and t[0] == '|' and t[1] == str(index) and t[4] in ('G', 'C+G'):
-            gfx.append(t[6] if len(t) > 6 else '?')
+        if len(t) >= 7 and t[0] == '|' and t[1] == str(index) and t[4].isdigit() and t[5] in ('G', 'C+G'):
+            if t[5] == 'C+G' and t[4] not in comp: comp.append(t[4])   # C+G also computes: never allowed
+            if t[5] == 'G': gfx.append((int(t[4]), _owner(t[4])))
     return comp, gfx
 
 
+def gfx_allowed(gfx):
+    """Graphics only clients may stay on the chosen GPU only with TTU_ALLOW_GFX=1 (a single GPU laptop that drives its own
+    display). Decided by type G in nvidia-smi's table and the owning user (root or us), never by process name."""
+    if os.environ.get('TTU_ALLOW_GFX') != '1': return False
+    me = os.environ.get('USER') or _owner(os.getpid())
+    return all(u in ('root', me, 'gdm') for _, u in gfx)
+
+
 def pick_gpu():
-    """TTU_GPU if set, else the GPU with no compute process, utilization 0 and the fewest graphics clients."""
+    """TTU_GPU if set, else the GPU with no compute process, utilization 0 and the fewest graphics clients.
+    With TTU_ALLOW_GFX=1 a GPU whose only clients are graphics only clients of root or this user is not excluded by its utilization."""
     if os.environ.get('TTU_GPU'): return int(os.environ['TTU_GPU'])
     best = None
     for g in gpus():
         comp, gfx = users(g['index'])
         util = int(_smi('-i', str(g['index']), '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits') or 0)
-        if comp or util > 10: continue   # a few percent can be left over from our own previous run
+        if comp: continue
+        if util > 10 and not (gfx and gfx_allowed(gfx)): continue   # a few percent can be left over from our own previous run
         key = (len(gfx), g['index'])
         if best is None or key < best[0]: best = (key, g['index'])
     if best is None: sys.exit('no idle GPU')

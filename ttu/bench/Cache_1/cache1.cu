@@ -69,7 +69,7 @@ int main(int argc, char **argv)
         for (int j = 5; j <= 14; ++j) { const unsigned long long S = 128ull << j; printf("S %llu\n", S);
             for (unsigned m : {1u, 2u, 4u, 8u, 12u, 16u, 20u, 24u, 32u, 48u, 64u, 96u, 128u, 160u}) { if (S * m > BUFB - (8ull << 20)) break; printf("  m %u cyc %.2f\n", m, run(m, S, false, true, 20)); } }
     } else if (mode == "l2lat") {   // per line L2 hit latency over 16 MB (warm, .cg), random order: histogram on the host
-        const unsigned lines = 131072; std::vector<unsigned> order(lines); for (unsigned k = 0; k < lines; ++k) order[k] = k * 32; const int seed = argc > 2 ? atoi(argv[2]) : 99; if (seed >= 0) { std::mt19937 g(seed); std::shuffle(order.begin(), order.end(), g); }   // seed -1: ascending address order
+        const unsigned lines = argc > 3 ? (unsigned)atoi(argv[3]) : 131072; std::vector<unsigned> order(lines);   // optional LINES (2026-12-14: 16384 = 2 MB for the 3 MB L2 of the RTX 2060) for (unsigned k = 0; k < lines; ++k) order[k] = k * 32; const int seed = argc > 2 ? atoi(argv[2]) : 99; if (seed >= 0) { std::mt19937 g(seed); std::shuffle(order.begin(), order.end(), g); }   // seed -1: ascending address order
         unsigned *dord, *dlat; CK(cudaMalloc(&dord, 4 * lines)); CK(cudaMalloc(&dlat, 4 * lines)); CK(cudaMemcpy(dord, order.data(), 4 * lines, cudaMemcpyHostToDevice));
         each<true><<<1, 1>>>(dbuf, dord, lines, 1, dlat, dsink); CK(cudaDeviceSynchronize());   // pass 1 warms the L2 (timed loop of the same kernel run again below)
         each<true><<<1, 1>>>(dbuf, dord, lines, 1, dlat, dsink); CK(cudaDeviceSynchronize());
