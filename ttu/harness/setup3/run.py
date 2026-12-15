@@ -53,6 +53,16 @@ def main():
         if meta.get('sm') != 120 or (meta.get('stage') != 0 and not appr): sys.exit('refused: this mode runs only SM120 builds (stage 1 only with PC14_TTU_APPROVED)')
         chk_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'notes', 'pc14_gpucheck.sh')
         if subprocess.run([chk_script]).returncode: sys.exit('refused: GPU not free (pc14_gpucheck.sh)')
+    elif os.environ.get('LAPTOP_TTU_APPROVED'):   # Cashman-laptop (RTX 2060, SM75, driver 595 not in the validated list; single GPU that drives the display)
+        # Jack approved stage 1 on this machine 2026-12-14 (stage 0 first, 1 warp, timeout, stop at the first fault). Only SM75 builds (the IAS group copied byte for byte from
+        # the live SM75 OptiX code, check_seq A10); check_seq passed on this exact file (above) and the stage gate (above). Any compute process on the GPU refuses; graphics only clients are allowed.
+        import json
+        meta = json.load(open(binp + '.layout.json'))
+        if os.environ['LAPTOP_TTU_APPROVED'] != 'jack_2026-12-14' or meta.get('sm') != 75 or not meta.get('ias'): sys.exit('refused: this mode runs only SM75 IAS builds with LAPTOP_TTU_APPROVED=jack_2026-12-14')
+        if cfg.sm != 'sm75': sys.exit('refused: not the SM75 GPU')
+        comp, gfx = gpucfg.users(cfg.index)
+        if comp: sys.exit('refused: compute processes on GPU %d: %s' % (cfg.index, comp))
+        print('GPU %d graphics clients (pid, user): %s' % (cfg.index, gfx))
     else:
         cfg.check_idle()
     GPU = cfg.index

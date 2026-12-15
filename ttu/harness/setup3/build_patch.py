@@ -39,6 +39,12 @@ IAS_INPUTS = [2, 3, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25, 26, 27, 28, 29
 # starts at fnaddr - 0x20000): TTUOPEN.DUAL at fnaddr-0x10120, 19 instructions, the ISETP that decides P0 (R6 & 0xC0000) at fnaddr-0x10320. Plain builds only (like --ias).
 # Registers differ from the SM89 group: INPUTS are derived from the group (store source pairs) and the host fills them with its --sm120 register image.
 SM120_DUMP_BASE, SM120_GROUP_AT, SM120_ISETP_AT, SM120_ISETP_REG = 0x20000, -0x10120, -0x10320, 6
+# --sm 75 (Cashman-laptop, RTX 2060, 2026-12-14; F902): the SM75 OptiX IAS traversal group (Jack: port the IAS group only) from the SM75 IAS pipeline dump
+# notes/sm75/setup4/ias_20261214T210758_m10000.bin (window fnaddr-0x10000 .. fnaddr): TTUOPEN.DUAL at file offset 0xa750, 17 instructions (same shape as the
+# SM89 IAS group), and the ISETP that decides P0 (ISETP.NE.AND P0, PT, R3, 0x1, PT, R3 = 0 on this path) at 0xa640. Registers: store 0 (Rc R52, Rb R50),
+# 0x40 (R10, R12), 0x50 (R14, R16), 0x80 (R28, R50), 0x200 (R2, R6); the host's --ias --sm75 image fills them. Plain and --clock builds only.
+SM75_GROUP_AT, SM75_ISETP_AT, SM75_ISETP_REG = 0xa750, 0xa640, 3
+SM75_DUMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'notes', 'sm75', 'setup4', 'ias_20261214T210758_m10000.bin')
 IN_PTR = 92
 ALU_REG = 91                  # --alu: accumulator (plain layout R91; with --remap it is R45, free in that layout)
 
@@ -345,6 +351,18 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         assert low12(isetp) == 0x80c and (W(isetp) >> 24) & 0xff == SM120_ISETP_REG and (W(isetp) >> 32) & 0xffffffff == 0xc0000
         isetp = field(isetp, 24, 90)                  # compare R90 (= 0) instead of R6: P0 true
         INPUTS = sorted({90} | {r + k for b in group if low12(b) == 0x3d1 for r in ((W(b) >> 32) & 0xff, (W(b) >> 64) & 0xff) if r != 255 for k in (0, 1)})
+    elif sm == 75:
+        bad = [k for k, v in (('slim', slim), ('loop', loop), ('outer', outer), ('dualgo', dualgo), ('sr133', sr133), ('smfilter', smfilter), ('thrash', thrash), ('hoist', hoist), ('coal', coal),
+               ('sleepb', sleepb), ('remap', remap), ('twice', twice), ('sync', sync), ('gtime', gtime), ('preclk', preclk), ('cctl', cctl), ('sibling', sibling), ('compact_out', compact_out),
+               ('alu', alu), ('prewarm', prewarm), ('l1t', l1t), ('decoy', decoy), ('aluwarps', aluwarps), ('cesar8', cesar8), ('regs', regs), ('lean', lean), ('ray32', ray32)) if v]
+        assert ias and not bad, '--sm 75: the IAS group only (--ias), plain or --clock builds (offending: %s)' % bad
+        GROUP_LEN = 17
+        group = [d[SM75_GROUP_AT + 16 * k:SM75_GROUP_AT + 16 * k + 16] for k in range(GROUP_LEN)]
+        isetp = d[SM75_ISETP_AT:SM75_ISETP_AT + 16]
+        assert low12(group[0]) == 0x3d0 and (W(group[0]) >> 72) & 1 and low12(group[1]) == 0x9d4 and (W(group[1]) >> 40) & 0x1f == GROUP_LEN - 2, 'SM75 IAS group not at expected place'
+        assert low12(isetp) == 0x80c and (W(isetp) >> 24) & 0xff == SM75_ISETP_REG and (W(isetp) >> 32) & 0xffffffff == 1 and (W(isetp) >> 81) & 7 == 0, 'SM75 ISETP not as read (ISETP.NE.AND P0, PT, R3, 0x1)'
+        isetp = field(isetp, 24, 90)                  # compare R90 (= 0) instead of R3: P0 true, the 0x200 path of a fresh query (as in the live code, where R3 = 0 here)
+        INPUTS = sorted({90} | {r + k for b in group if low12(b) == 0x3d1 for r in ((W(b) >> 32) & 0xff, (W(b) >> 64) & 0xff) if r != 255 for k in (0, 1)})
     elif ias:
         assert not (slim or loop or outer or dualgo or sr133 or smfilter or thrash or hoist or coal or sleepb), '--ias: plain builds only (stage 0 and the checked shape; no slim, loop, outer, smfilter ...)'
         INPUTS, GROUP_LEN = IAS_INPUTS, IAS_GROUP_LEN
@@ -439,14 +457,15 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     ins = list(elf.iter_instructions(p.data, sec[0]))
     orig = [b for _, b in ins]
     imm = lambda b: (W(b) >> 40) & 0xffffff
-    ldg = {imm(b) // 4: b for b in orig if low12(b) == 0x981}
-    stg = {imm(b) // 4: b for b in orig if low12(b) == 0x986}
+    LDG_OP, STG_OP = (0x381, 0x386) if sm == 75 else (0x981, 0x986)   # SM75 nvcc: LDG.E.STRONG.SYS 0x381, STG 0x386 (same field layout: Rd/Rdata, Ra, offset at bit 40)
+    ldg = {imm(b) // 4: b for b in orig if low12(b) == LDG_OP}
+    stg = {imm(b) // 4: b for b in orig if low12(b) == STG_OP}
     wide = [b for b in orig if low12(b) in (0x625, 0x825)]     # IMAD.WIDE.U32: in then out pointer (SM89 0x625, SM120 immediate form 0x825)
     assert sorted(ldg) == list(range(96)) and sorted(stg) == list(range(96)), 'template layout changed'
     assert len(wide) == 2 and (W(wide[0]) >> 16) & 0xff == 2 and (W(wide[1]) >> 16) & 0xff == 4
     first_wide = orig.index(wide[0])
     prologue = orig[:first_wide]
-    assert all(low12(b) != 0x981 for b in prologue)
+    assert all(low12(b) != LDG_OP for b in prologue)
     pt = lambda b: ((W(b) >> 12) & 7) == 7 and ((W(b) >> 15) & 1) == 0
     ex = [i for i, b in enumerate(orig) if low12(b) == 0x94d and pt(b)]        # unpredicated EXIT only
     assert ex
@@ -893,7 +912,7 @@ if __name__ == '__main__':
     a.add_argument('--bin', default='/dev/shm/setup3/setup3')
     a.add_argument('--dump', default=os.path.expanduser('~/eoss/notes/setup4/sm89_pipeline_fnaddr-0x14000.bin'))
     a.add_argument('--out')
-    a.add_argument('--sm', type=int, default=89, choices=[89, 120], help='120: the SM120 GAS group from the SM120 dump (pc14, plain builds only); the dump default then is notes/setup4_sm120/dump_sm120_fn-0x20000_len0x20000.bin')
+    a.add_argument('--sm', type=int, default=89, choices=[75, 89, 120], help='120: the SM120 GAS group from the SM120 dump (pc14, plain builds only); the dump default then is notes/setup4_sm120/dump_sm120_fn-0x20000_len0x20000.bin')
     a.add_argument('--clock', action='store_true', help='clock reads around the group')
     a.add_argument('--sync', action='store_true', help='BAR.SYNC before the group (with --clock: before the start read)')
     a.add_argument('--regs', type=int, help='declared register count of ttu_one (>= 96)')
@@ -947,6 +966,7 @@ if __name__ == '__main__':
     a.add_argument('--preclk', action='store_true', help='diagnostic clock read into R88:R89 before the barrier')
     a.add_argument('--barnops', type=int, default=8, help='NOPs after the barrier: a warp issues a few instructions past BAR.SYNC before it stalls (8 measured enough at 20 warps)')
     x = a.parse_args()
+    if x.sm == 75 and x.dump.endswith('sm89_pipeline_fnaddr-0x14000.bin'): x.dump = SM75_DUMP
     if x.sm == 120 and x.dump.endswith('sm89_pipeline_fnaddr-0x14000.bin'): x.dump = os.path.join(HERE, '..', '..', '..', 'notes', 'setup4_sm120', 'dump_sm120_fn-0x20000_len0x20000.bin')
     build(x.stage, x.bin, None if x.emit else x.dump, x.out or '%s_s%d%s%s%s' % (x.bin, x.stage, 'c' if x.clock else '', 'b' if x.sync else '', 'r%d' % x.regs if x.regs else '') + ('m%d' % x.max_out if x.max_out != 95 else '') + ('p' if x.preclk else '') + ('n%d' % x.barnops if x.barnops != 8 else '') + ('t' if x.twice else '') + ('k' if x.compact_out else '') + ('f' if x.smfilter else '') + ('g' if x.gtime else '') + ('x' if x.remap else '') + ('h%d' % x.thrash if x.thrash else '') + ('q' if x.sr133 else '') + ('d' if x.dualgo else '') + ('z%d' % x.sleepb if x.sleepb else '') + ('a%d' % x.alu if x.alu else '') + ('l' if x.slim else '') + ('L%d' % x.loop if x.loop else '') + ('o%ds%d' % (x.outer, x.stride) if x.outer else '') + ('N' if x.lean else '') + ('Nl' if x.lean_ld else '') + ('Ns' if x.lean_st else '') + ('H' if x.hoist else '') + ('C' if x.coal else '') + ('I' if x.ias else '') + ('W%d' % x.prewarm if x.prewarm else '') + ('T%d' % x.l1t if x.l1t else '') + ('n' if x.l1t_nofirst else '') + ('S%d' % x.sectors if x.sectors != 1 else '') + ('Y' if x.bypass else '') + ('D' if x.decoy else '') + ('B' if x.bypass_first else '') + ('F' if x.ownfence else '') + ('K' if x.sibccctl else '') + ('O' if x.ownccctl else '') + ('e%d' % x.delay if x.delay else '') + ('M%d' % x.stream if x.stream else ''),
           x.clock, x.sync, x.regs, x.max_out, x.preclk, x.barnops, x.twice, x.compact_out, x.smfilter, x.gtime, x.remap, x.thrash, x.sr133, x.dualgo, x.sleepb, x.alu, x.slim, x.loop, x.outer, x.stride, x.lean, x.hoist, x.coal, x.lean_ld, x.lean_st, x.cctl, x.ias, x.prewarm, x.l1t, x.l1t_nofirst, x.sectors, x.bypass, x.decoy, x.bypass_first, x.sibling, x.ownfence, x.sibccctl, x.ownccctl, x.delay, x.stream, x.lclock, x.aluwarps, x.aluiters, x.aludelay, x.ttuwarp, x.aluunroll, x.same_record, x.sm, cesar8=x.cesar8, emit=x.emit, cctlloop=x.cctlloop, cctlns=x.cctlns, sumonly=x.sumonly, nocommit=x.nocommit, ray32=x.ray32)

@@ -14,11 +14,12 @@
   "sm75": {
    "sms_per_tpc": 2,
    "encodings": "ttu_sm75.json",
-   "note": "Turing (RTX 2060 Mobile, TU106, 30 SMs, 3 MB L2), added 2026-12-14 on Cashman-laptop (driver 595.112.07, single GPU that also drives the display). Block placement with one block per SM: the Ada rule holds (probe_smid and probe_placement, 0 mismatches over 11 launches, SM ids 0..29 all present). SMs per TPC 2 is ASSUMED (public TU106 layout, 15 TPCs), not measured; whether the traversal unit is per SM or per TPC on Turing is open (Throughput_8). EoSS has no SM75 ISA JSON: ttu_sm75.json does not exist yet and must be built from the live SM75 OptiX group (Phase C). No TTU run has been made on this GPU; driver 595 is not validated and has no CUfunction offset yet."
+   "note": "Turing (RTX 2060 Mobile, TU106, 30 SMs, 3 MB L2), added 2026-12-14 on Cashman-laptop (driver 595.112.07, single GPU that also drives the display). Block placement with one block per SM: the Ada rule holds (probe_smid and probe_placement, 0 mismatches over 11 launches, SM ids 0..29 all present). SMs per TPC 2 is ASSUMED (public TU106 layout, 15 TPCs), not measured; whether the traversal unit is per SM or per TPC on Turing is open (Throughput_8). EoSS has no SM75 ISA JSON: ttu_sm75.json is built by ttu/encodings/gen_ttu_sm75.py with the SM89 spec (the live SM75 IAS group is rebuilt 17 of 17 byte identical; fields only in the file). Driver 595 is NOT in validated_drivers: TTU runs on this GPU go only through run.py's scoped mode LAPTOP_TTU_APPROVED=jack_2026-12-14 (SM75 IAS builds; Latency_1 stage 1 ran 2026-12-14, F905). CUfunction code offset on 595: 0x88 (self test 32 of 32 words, 2026-12-14)."
   }
  },
  "cufunction_offset": {
-  "580": "0x68"
+  "580": "0x68",
+    "595": "0x88"
  },
  "validated_drivers": [
   "580.178.04",

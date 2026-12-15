@@ -499,13 +499,14 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false, poke_leaf = false, poke_window = false, poke_pad = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false, sm75 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     const char *probe_file = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
         else if (!strcmp(argv[a], "--ias")) ias = true;
         else if (!strcmp(argv[a], "--smtable") && a + 1 < argc) { std::ifstream tf(argv[++a]); std::string ln; while (std::getline(tf, ln)) { if (ln.empty() || ln[0] == '#') continue; std::istringstream ts(ln); unsigned v; while (ts >> v) SMTAB.push_back(v); } if (SMTAB.empty()) { fprintf(stderr, "empty --smtable\n"); return 2; } }
-        else if (!strcmp(argv[a], "--sm120")) sm120 = true;   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
+        else if (!strcmp(argv[a], "--sm120")) sm120 = true;
+        else if (!strcmp(argv[a], "--sm75")) sm75 = true;   // Cashman-laptop (RTX 2060): with --ias, register image of the SM75 IAS group (build_patch.py --sm 75; F902, ias_words_sm75.py)   // pc14 (RTX 5090): register image of the SM120 GAS group (build_patch.py --sm 120); plain builds only. Role table: see the block below
         else if (!strcmp(argv[a], "--gopaque")) gopaque = true;
         else if (!strcmp(argv[a], "--poke") && a + 1 < argc) poke_file = argv[++a];
         else if (!strcmp(argv[a], "--poke-leaf")) poke_leaf = true;   // BVH_7: --poke FILE writes words of the triangle block section only (poke.h poke_plan_leaf), not node words
@@ -746,6 +747,7 @@ int main(int argc, char **argv)
     };
     if (!gas_patch_late) { patch_and_dump(); if (bad_patch) return 2; }
 
+    if (sm75 && (!ias || sm120)) { fprintf(stderr, "--sm75: only with --ias (the SM75 IAS group)\n"); return 2; }
     if (ias && (slim || !sched.empty() || resume || start_off >= 0 || use_path || start_file || loopk || outer != 1 || !compute_opt.empty() || thrash || !wact.empty() || active != 32 || passes != 1 || energy_s > 0)) { fprintf(stderr, "--ias: plain launches only\n"); return 2; }
     // --ias: one instance of the GAS (identity transform) under an IAS
     CUdeviceptr iasbuf = 0; OptixTraversableHandle ih = 0; size_t ias_size = 0; unsigned long long ias_off = 0;
@@ -956,7 +958,7 @@ int main(int argc, char **argv)
         printf("decoy: A 0x%llx A2 (own copy) 0x%llx c3_34(2) 0x%x ok %d\n", A, A2, (unsigned)inst2[17], (int)ok2);
         if (!ok2) { fprintf(stderr, "decoy check failed, ttu_one not launched\n"); return 3; }
     }
-    const bool c3_ok = c3_34 == ((omm_level > 0 || omm_flag) ? 0x00011400u : 0x00011000u);   // the store words were computed for this value (Omm_2, 2026-12-06: a pipeline with allowOpacityMicromaps sends 0x11400 and needs the words made for it; Jack approved)
+    const bool c3_ok = sm75 || c3_34 == ((omm_level > 0 || omm_flag) ? 0x00011400u : 0x00011000u);   // --sm75: the SM75 store words come from code that reads no constant bank word (ias_words_sm75.py: no LDC among the 53 instructions), so c3_34 is recorded, not required   // the store words were computed for this value (Omm_2, 2026-12-06: a pipeline with allowOpacityMicromaps sends 0x11400 and needs the words made for it; Jack approved)
     unsigned long long off = 0; CK(cudaMemcpy(&off, (void *)(gas + 0x20), 8, cudaMemcpyDeviceToHost));
     const unsigned long long root = (unsigned long long)gas + off;
     const unsigned long long iroot = (unsigned long long)iasbuf + ias_off;
@@ -1009,6 +1011,7 @@ int main(int argc, char **argv)
             (unsigned long long)gas, (size_t)bs.outputSizeInBytes, (unsigned long long)h, off, root);
     fprintf(jf, " \"imat\": \"%s\",\n", ias ? imat.c_str() : "none");
     fprintf(jf, " \"sm120\": %d,\n", sm120 ? 1 : 0);
+    fprintf(jf, " \"sm75\": %d,\n", sm75 ? 1 : 0);
     fprintf(jf, " \"ias\": %d, \"ias_addr\": \"0x%llx\", \"ias_handle\": \"0x%llx\", \"ias_root_off\": \"0x%llx\", \"ias_size\": %zu,\n", ias ? 1 : 0, (unsigned long long)iasbuf, (unsigned long long)ih, ias_off, ias_size);
     fprintf(jf, " \"inst\": \"0x%llx\", \"inst_ok\": %s, \"c3_34\": \"0x%08x\", \"handle_ok\": %s, \"align_ok\": %s,\n", A,
             inst_ok ? "true" : "false", c3_34, handle_ok ? "true" : "false", align_ok ? "true" : "false");
@@ -1201,7 +1204,7 @@ int main(int argc, char **argv)
             const unsigned tmp[8] = {R[12], R[13], R[14], R[15], R[16], R[17], R[82], R[83]};
             for (int k = 0; k < 8; ++k) R[8 + k] = tmp[k];
         }
-        if (ias) {   // register image of the IAS group (build_patch.py --ias): see the option text
+        if (ias && !sm75) {   // register image of the IAS group (build_patch.py --ias): see the option text
             for (int k = 0; k < N; ++k) R[k] = 0;
             R[10] = fbits(y.o[0]); R[11] = fbits(y.o[1]); R[12] = fbits(y.o[2]); R[13] = fbits(y.tmin);   // 0x40
             R[14] = fbits(y.d[0]); R[15] = fbits(y.d[1]); R[16] = fbits(y.d[2]); R[17] = fbits(y.tmax);   // 0x50
@@ -1209,6 +1212,15 @@ int main(int argc, char **argv)
             R[52] = words[4]; R[53] = words[5];                                                            // 0x80 (high pair = R48:R49 again)
             if (words[6] != words[2] || words[7] != words[3]) { fprintf(stderr, "--ias: words 6, 7 must equal words 2, 3 (R48:R49 serve stores 0 and 0x80)\n"); exit(2); }
             R[6] = (unsigned)iroot; R[7] = (unsigned)(iroot >> 32) + 0x10000000u;                          // 0x200 low pair; R24:R25 (its high pair), R90 stay 0
+        }
+        if (ias && sm75) {   // register image of the SM75 IAS group (build_patch.py --sm 75, F902). TTUST off, Rb, Rc: Rc pair = low 64 bits, Rb pair = high (F441).
+            for (int k = 0; k < N; ++k) R[k] = 0;
+            R[10] = fbits(y.o[0]); R[11] = fbits(y.o[1]); R[12] = fbits(y.o[2]); R[13] = fbits(y.tmin);   // 0x40: low R10:R11, high R12:R13
+            R[14] = fbits(y.d[0]); R[15] = fbits(y.d[1]); R[16] = fbits(y.d[2]); R[17] = fbits(y.tmax);   // 0x50: low R14:R15, high R16:R17
+            R[52] = words[0]; R[53] = words[1]; R[50] = words[2]; R[51] = words[3];                        // 0: low R52:R53, high R50:R51 (ias_words_sm75.py order)
+            R[28] = words[4]; R[29] = words[5];                                                            // 0x80: low R28:R29, high R50:R51 again
+            if (words[6] != words[2] || words[7] != words[3]) { fprintf(stderr, "--sm75: words 6, 7 must equal words 2, 3 (R50:R51 serve stores 0 and 0x80)\n"); exit(2); }
+            R[2] = (unsigned)iroot; R[3] = (unsigned)(iroot >> 32) | 0x10000000u;                          // @P0 0x200: low R2:R3 = IAS root pointer (SM75 code: LOP3 OR 0x10000000); high R6:R7 = 0; R90 = 0 (P0 true)
         }
         if (sm120) {   // register image of the SM120 GAS group (build_patch.py --sm 120; registers read from the SM120 live OptiX code, notes/protocol.md SM120). Every pair by the store that reads it:
             for (int k = 0; k < N; ++k) R[k] = 0;

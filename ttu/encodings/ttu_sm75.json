@@ -1,0 +1,136 @@
+{
+  "schema": "eoss.encodings/v1",
+  "sm": "75",
+  "generated_by": "ttu/encodings/gen_ttu_sm75.py",
+  "comment": "SM75 encodings built with the EoSS SM89 spec (no SM75 spec exists; the live SM75 groups decode with 0 failed checks under it). Opcodes, field positions and control bits match SM89. The OptiX IAS group is NVIDIA code and is not stored here; only a shape check result (ias_group_check) is.",
+  "close_bit": {
+    "spec": 74,
+    "field": "ntz (class ttuld__close; the SM89 decoder labels every TTULD ttuld__close)",
+    "status": "bit 74 on the last TTULD only, read from the live SM75 OptiX code (2026-12-14)"
+  },
+  "sequences": {
+    "canonical_traversal": {
+      "description": "TTUOPEN -> TTUMACROFUSE(8) -> TTUST x4 -> TTUGO -> TTULD x2 -> TTULD.CLOSE. R0/P0 placeholders.",
+      "instructions": [
+        {
+          "name": "TTUOPEN",
+          "class": "ttuopen_",
+          "fields": {},
+          "opex": 22,
+          "lo": "0x00000000000073d0",
+          "hi": "0x000fec0000000000"
+        },
+        {
+          "name": "TTUMACROFUSE(8)",
+          "class": "ttumacrofuse_",
+          "fields": {
+            "Sb": 8
+          },
+          "opex": 4,
+          "lo": "0x00000800000079d4",
+          "hi": "0x000fc80000000000"
+        },
+        {
+          "name": "TTUST [0x000]",
+          "class": "ttust_",
+          "fields": {
+            "ImmU16": 0,
+            "Rb": "R0",
+            "Rc": "R0"
+          },
+          "opex": 17,
+          "lo": "0x00000000000073d1",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTUST [0x040]",
+          "class": "ttust_",
+          "fields": {
+            "ImmU16": 64,
+            "Rb": "R0",
+            "Rc": "R0"
+          },
+          "opex": 17,
+          "lo": "0x00004000000073d1",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTUST [0x050]",
+          "class": "ttust_",
+          "fields": {
+            "ImmU16": 80,
+            "Rb": "R0",
+            "Rc": "R0"
+          },
+          "opex": 17,
+          "lo": "0x00005000000073d1",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTUST [0x080]",
+          "class": "ttust_",
+          "fields": {
+            "ImmU16": 128,
+            "Rb": "R0",
+            "Rc": "R0"
+          },
+          "opex": 17,
+          "lo": "0x00008000000073d1",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTUGO",
+          "class": "ttugo_",
+          "fields": {},
+          "opex": 17,
+          "lo": "0x00000000000073d3",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTULD",
+          "class": "ttuld__no_close",
+          "fields": {
+            "Pu": "P0",
+            "Rd": "R0",
+            "Rd2": "R0",
+            "ImmU16": 0
+          },
+          "opex": 17,
+          "lo": "0x00000000000073d2",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTULD",
+          "class": "ttuld__no_close",
+          "fields": {
+            "Pu": "P0",
+            "Rd": "R0",
+            "Rd2": "R0",
+            "ImmU16": 0
+          },
+          "opex": 17,
+          "lo": "0x00000000000073d2",
+          "hi": "0x000fe20000000000"
+        },
+        {
+          "name": "TTULD.CLOSE",
+          "class": "ttuld__close",
+          "fields": {
+            "Pu": "P0",
+            "Rd": "R0",
+            "Rd2": "R0",
+            "ImmU16": 0
+          },
+          "opex": 17,
+          "lo": "0x00000000000073d2",
+          "hi": "0x000fe20000000400"
+        }
+      ]
+    }
+  },
+  "ias_group_check": {
+    "dump_present": true,
+    "instructions": 17,
+    "shape_ok": true
+  }
+}

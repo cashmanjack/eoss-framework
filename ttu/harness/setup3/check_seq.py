@@ -294,6 +294,8 @@ def check(path):
         early.append(('H2 SM120 needs the dump argument (A10 compares the group with the SM120 dump)', 'check_seq.py BIN DUMP'))
     if SM == 120 and meta.get('ias'):
         early.append(('H3 ias on SM120 is not supported (the SM120 A13 rules model the GAS group only)', 'ias'))
+    if SM == 75 and (len(sys.argv) < 3 or not meta.get('ias')):   # Cashman-laptop (2026-12-14): only the SM75 IAS group is ported (Jack), and A10 needs the SM75 IAS dump
+        early.append(('H4 SM75: only --ias builds, and the SM75 IAS dump argument is required (A10)', 'check_seq.py BIN notes/sm75/setup4/ias_20261214T210758_m10000.bin'))
     if early:
         for name, info in early:
             print('%-55s FAIL %s' % (name, info))
@@ -306,10 +308,42 @@ def check(path):
             return 4 * ((((w >> 16) & 0xff)) | (hi << 8))
         o = (w >> 32) & 0xffffffff
         return o - (1 << 32 if o >> 31 else 0)
-    dec = Decoder(ISASpec.load(sm=SM))
+    dec = Decoder(ISASpec.load(sm=89 if SM == 75 else SM))   # SM75: EoSS has no SM75 spec; the SM89 spec stands in (the live SM75 group decodes with 0 failed checks under it, F902), and A14 below checks with NVIDIA's SM75 disassembler
     ex = next(i for i, b in enumerate(body) if low12(b) == 0x94d and pred(b) == (7, 0))   # the unpredicated EXIT
     fails = [i for i in range(ex) if dec.decode(0, body[i]).n_failed]
+    if SM == 75:   # 2026-12-14: the SM89 spec cannot judge nvcc's SM75 template LDG/STG (opcodes 0x381 / 0x386, SM75 forms). Exempt ONLY those, and only when NVIDIA's SM75
+        # disassembler prints exactly the slot form: LDG.E.STRONG.SYS Rk, [R92+4k] (k = slot, input pointer R92) or STG.E.STRONG.SYS [R4+4k], Rk. Everything else must pass the SM89 spec.
+        import subprocess, tempfile
+        def _sm75_text(b):
+            with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
+                fp = os.path.join(td, 'i.bin'); open(fp, 'wb').write(b)
+                r = subprocess.run([os.path.expanduser('~/opt/cuda-12.8/bin/nvdisasm'), '-b', 'SM75', fp], capture_output=True, text=True)
+            t = [l for l in r.stdout.splitlines() if '/*0000*/' in l]
+            return re.sub(r'\s+', ' ', t[0].split('*/', 1)[1].split(';')[0]).strip() if t else ''
+        def _slot_form(b):
+            t = _sm75_text(b)
+            m = re.fullmatch(r'LDG\.E\.STRONG\.SYS R(\d+), \[R92(?:\+0x([0-9a-f]+))?\]', t) if low12(b) == 0x381 else re.fullmatch(r'STG\.E\.STRONG\.SYS \[R4(?:\+0x([0-9a-f]+))?\], R(\d+)', t) if low12(b) == 0x386 else None
+            if not m: return False
+            reg, off = (int(m.group(1)), int(m.group(2) or '0', 16)) if low12(b) == 0x381 else (int(m.group(2)), int(m.group(1) or '0', 16))
+            return off == 4 * reg
+        exempt = [i for i in fails if low12(body[i]) in (0x381, 0x386) and _slot_form(body[i])]
+        ok('A1 SM75: the only SM89 spec failures are template LDG/STG that nvdisasm -b SM75 prints in their slot form (Rk at byte 4k)', len(exempt) == len(fails), [i for i in fails if i not in exempt][:5])
+        fails = [i for i in fails if i not in exempt]
     ok('A1 body decodes with 0 failed checks up to EXIT', not fails, fails[:5])
+    if SM == 75:   # A14 (2026-12-14): every instruction up to EXIT and its BRA self, with TTU instructions replaced by NOP, disassembles with nvdisasm -b SM75 as one sequence (no illegal or unknown encoding)
+        import subprocess, tempfile
+        nop = (0x7918).to_bytes(8, 'little') + (0x000fc00000000000).to_bytes(8, 'little')
+        seq = b''.join(nop if low12(b) in TTU else b for b in body[:ex + 2])
+        with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
+            fp = os.path.join(td, 'b.bin'); open(fp, 'wb').write(seq)
+            r = subprocess.run([os.path.expanduser('~/opt/cuda-12.8/bin/nvdisasm'), '-b', 'SM75', fp], capture_output=True, text=True)
+        lines = [l for l in r.stdout.splitlines() if re.search(r'/\*[0-9a-f]{4}\*/', l)]
+        ok('A14 SM75: body up to EXIT disassembles with nvdisasm -b SM75 (TTU as NOP)', r.returncode == 0 and len(lines) == ex + 2, (r.returncode, len(lines), ex + 2, r.stderr.strip()[:80]))
+        if meta['stage'] == 1:
+            gi0 = meta['group_index']
+            txt = [re.sub(r'\s+', ' ', l.split('*/', 1)[1].split(';')[0]).strip() for l in lines[:gi0]]
+            isx = [t for t in txt if t.startswith('ISETP') or ' P0,' in t or t.startswith('@')]
+            ok('A14 SM75: the only instruction before the group that writes P0 (or is predicated) is ISETP.NE.AND P0, PT, R90, 0x1, PT (R90 = 0: P0 true)', isx == ['ISETP.NE.AND P0, PT, R90, 0x1, PT'], isx)
     if meta.get('aluwarps'):   # Sched_2: the ALU path (after the main EXIT and BRA self) is checked as well
         ap = meta['apath']; alast = next(i for i in range(ap, len(body)) if low12(body[i]) == 0x94d and pred(body[i]) == (7, 0))
         afails = [i for i in range(ap, alast + 2) if dec.decode(0, body[i]).n_failed]
@@ -381,6 +415,10 @@ def check(path):
                 ok(tag + 'C8 store predicates (form 2: @P0 on 0xC0 and 0xD0 as OptiX, the rest unpredicated)', [pred(b) for b in grp[:n - 4]] == ([(7, 0)] * 4 if c8 == 1 else [(0, 0), (0, 0)] + [(7, 0)] * 4), [pred(b) for b in grp[:n - 4]])
                 ok(tag + 'C8 GO unpredicated, load offsets 0x300 0x320 0x3D0 unpredicated, the last closes', pred(grp[n - 4]) == (7, 0) and [offs8(b) for b in grp[n - 3:]] == [0x300, 0x320, 0x3d0] and all(pred(b) == (7, 0) for b in grp[n - 3:]), [hex(offs8(b)) for b in grp[n - 3:]])
                 ok(tag + 'C8 TTUOPEN has NO dual bit and is unpredicated', bit(body[gi], 72) == 0 and pred(body[gi]) == (7, 0), bit(body[gi], 72))
+            if SM == 75:   # A10 SM75: the group is byte for byte the live SM75 IAS group (register fields included)
+                d = open(sys.argv[2], 'rb').read(); gd = [d[0xa750 + 16 * k:0xa750 + 16 * k + 16] for k in range(17)]
+                ok(tag + 'A10 SM75 group equals the SM75 IAS dump byte for byte (file offset 0xa750, 17 instructions)', body[gi:gi + 17] == gd and n == 15)
+                ok(tag + 'A13 SM75 TTUOPEN has the DUAL bit and is unpredicated', bit(body[gi], 72) == 1 and pred(body[gi]) == (7, 0))
             if SM == 120 and len(sys.argv) > 2 and not meta.get('remap'):   # A10 plain SM120: the group is byte for byte the dump's (register fields included)
                 d = open(sys.argv[2], 'rb').read(); gd = [d[0x20000 - 0x10120 + 16 * k:0x20000 - 0x10120 + 16 * k + 16] for k in range(19)]
                 ok(tag + 'A10 SM120 group equals the SM120 dump byte for byte', body[gi:gi + 19] == gd)
