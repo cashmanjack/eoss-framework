@@ -47,3 +47,6 @@ Five repeats per point, with a single session build that stores the same outputs
 
 ## Soak at 1200 MHz (2026-12-14 night, F913): failed
 Power 45.6 W max, 79 C max, no event reasons. Clock between 1200 and 1215 MHz under full load (limit 0.5 percent) and a GPU wide 0.3 to 0.4 ms stall every 7.2 s. No timed result, so the clock adjusted chase and latency expectations were not produced.
+
+## Memory_5 (sibling L1): not measured (F916)
+Stopped at the two block gate on a check of mine that compared unfinished first session answers with OptiX. No counter run. Prediction items 5 and 8 remain unscored.
