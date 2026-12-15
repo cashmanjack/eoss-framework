@@ -2,7 +2,7 @@
 
 Predictions: model/predictions_2060.md (committed 6862f5f before any benchmark). Plain CUDA results: model/results_2060_plain.md. Raw files are private (notes/sm75/). Driver 595.112.07 (not validated for TTU; Ada data is on 580).
 
-**No timed result is scored.** The three minute all SM soak at locked clocks (1500 MHz SM, 5410 MHz memory) failed: 87 C (limit 85), thermal slowdown in about half the samples, clock down to 1350 MHz, and a 350 to 380 us gap about every 7 s of unknown cause (F908).
+**Timing status.** Two soaks failed (F908 at 1500 MHz: heat; F913 at 1200 MHz: the clock moves one 15 MHz step under full load and a GPU wide stall of 0.3 to 0.4 ms repeats every 7.2 s, cause unknown). Jack's decisions of 2026-12-15 allow latency (light, one warp) tests at the 1200 MHz lock with a clock witness on every launch (accepted: one step under full load; light kernels must read within 0.5 percent of 1200 MHz or the launch is dropped), dropping launches the gap detector flags. Throughput stays blocked. Every timed number below states its clock: **1200 MHz SM lock, memory 5409 MHz, witness 1.1985 to 1.2001 GHz, 67 C peak, 31 W peak, no throttle reasons**.
 
 ## Completed (no timing)
 | Item | Result | Finding |
@@ -56,3 +56,28 @@ Power 45.6 W max, 79 C max, no event reasons. Clock between 1200 and 1215 MHz un
 | two, 0,2 or 1,2 | 0.22 to 0.26 | 4 |
 
 SMs 2k and 2k+1 split a query's L1 accesses between their caches, as on Ada. Counts only. Prediction items 5 (pair throughput) and 8 (warm trace cost on the sibling) are timing items and remain unscored.
+
+## Latency at the 1200 MHz lock (F921; ttu/bench/sm75/latency_run.py, raw notes/sm75/phaseD/lock1200/lat_20261215T003030)
+One warp, 32 identical rays on one triangle; 5 bursts of 59 launches per case (295), cooldown to 65 C before each burst. Cycles are SM cycles of one session; corrected = raw x 1.2 / witness. Launches dropped: gap detector 0, witness off 0.5 percent 0 (of 5,605 counted, plus the first of every burst). A run without the witness kernel gives the same warm time (697 against 697 cycles).
+| Scene (nodes entered by the ray) | second trace, warm | first trace, L2 warm (next launch) | first trace after a 32 MB flush |
+|---|---|---|---|
+| one triangle (1) | 697 | 1,568 | 2,459 |
+| grid 16 (1) | 701 | 1,564 | 2,436 |
+| grid 144 (2) | 737 | 1,820 | 2,898 |
+| grid 2,500 (3) | 830 | 2,133 | 3,474 |
+| grid 12,000 (4) | 819 | 2,320 | 3,850 |
+| grid 60,000 (10, overlapping siblings; 5 levels) | 857 | 2,387 | 3,907 |
+Corrected values differ from raw by at most 1 cycle. Spread of the 10th to 90th percentile: under 1 percent warm for one triangle, up to 5 percent for the biggest grid and for cold runs.
+
+## Predictions scored where the timing is clean (written 6862f5f, unchanged)
+| # | Prediction | Result |
+|---|---|---|
+| 1 | second trace warm 782 (700 to 900), p 0.3; H1 1,300 | 697: just below the range (3 cycles), H0 central 11 percent high, H1 far off: MISSED |
+| 1 | across launches, L2 warm 1,470 (1,300 to 1,700) | 1,568: held |
+| 1 | cold after a 32 MB flush 2,330 (2,000 to 2,700) | 2,459: held |
+| 1 | hit, t, u, v, primitive bit exact | held (every lane of every launch equals OptiX) |
+| 2 | per added level 43 cycles (30 to 60) | 1 to 4 nodes: 39 per node on average; the steps are 4, 36, 93 and minus 11 (the third node costs far more than the fourth): held on the mean, not a clean line |
+| 2 | scene to depth map (grid 2,500 at 3 to 4, 12,000 at 3 to 5) | 2,500: 3 nodes, 12,000: 4 nodes: held if depth counts nodes, not decided |
+| 3 | cold minus L2 warm 860 (700 to 1,100) | 891: held |
+Clock adjusted H0 (chase at this lock: L2 236 and DRAM 451 cycles against Ada 290 and 650): second trace 782 unchanged, L2 warm 1,472, cold 2,043. Measured L2 warm 1,568 (7 percent above), cold 2,459 (20 percent above): the unadjusted H0 was closer for cold.
+Not scored: items 4 to 6, 8 to 12 (throughput blocked, or not run).
