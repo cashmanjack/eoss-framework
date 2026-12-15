@@ -322,10 +322,11 @@ def check(path):
             return re.sub(r'\s+', ' ', t[0].split('*/', 1)[1].split(';')[0]).strip() if t else ''
         def _slot_form(b):
             t = _sm75_text(b)
-            m = re.fullmatch(r'LDG\.E\.STRONG\.SYS R(\d+), \[R92(?:\+0x([0-9a-f]+))?\]', t) if low12(b) == 0x381 else re.fullmatch(r'STG\.E\.STRONG\.SYS \[R4(?:\+0x([0-9a-f]+))?\], R(\d+)', t) if low12(b) == 0x386 else None
+            ip = meta.get('in_ptr', 92); pm = {int(k): v for k, v in meta.get('regmap', {}).items()}
+            m = re.fullmatch(r'LDG\.E\.STRONG\.SYS R(\d+), \[R%d(?:\+0x([0-9a-f]+))?\]' % ip, t) if low12(b) == 0x381 else re.fullmatch(r'STG\.E\.STRONG\.SYS \[R4(?:\+0x([0-9a-f]+))?\], R(\d+)', t) if low12(b) == 0x386 else None
             if not m: return False
             reg, off = (int(m.group(1)), int(m.group(2) or '0', 16)) if low12(b) == 0x381 else (int(m.group(2)), int(m.group(1) or '0', 16))
-            return off == 4 * reg
+            return off % 4 == 0 and reg == pm.get(off // 4, off // 4)
         exempt = [i for i in fails if low12(body[i]) in (0x381, 0x386) and _slot_form(body[i])]
         ok('A1 SM75: the only SM89 spec failures are template LDG/STG that nvdisasm -b SM75 prints in their slot form (Rk at byte 4k)', len(exempt) == len(fails), [i for i in fails if i not in exempt][:5])
         fails = [i for i in fails if i not in exempt]
@@ -342,16 +343,26 @@ def check(path):
         if meta['stage'] == 1:
             gi0 = meta['group_index']
             txt = [re.sub(r'\s+', ' ', l.split('*/', 1)[1].split(';')[0]).strip() for l in lines[:gi0]]
-            isx = [t for t in txt if t.startswith('ISETP') or ' P0,' in t or t.startswith('@')]
-            ok('A14 SM75: the only instruction before the group that writes P0 (or is predicated) is ISETP.NE.AND P0, PT, R90, 0x1, PT (R90 = 0: P0 true)', isx == ['ISETP.NE.AND P0, PT, R90, 0x1, PT'], isx)
+            isx = [t for t in txt if t.startswith('ISETP') or ' P0,' in t or t.startswith('@') and not t.startswith('@P0 TTU')]
+            pm = {int(k): v for k, v in meta.get('regmap', {}).items()}; ph = lambda r: pm.get(r, r)
+            fresh = 'ISETP.NE.AND P0, PT, R%d, 0x1, PT' % ph(90)
+            want_p = (['ISETP.NE.AND P1, PT, R%d, R%d, PT' % (ph(20), ph(18)), 'ISETP.NE.AND P0, PT, R%d, R%d, PT' % (ph(20), ph(19)), '@P0 EXIT P1'] if meta.get('smfilter') else [])
+            isy = [t for t in isx if not t.startswith('@P1 NANOSLEEP ')]
+            nsl = len(isx) - len(isy)
+            ng = len(meta.get('groups') or [gi0])
+            ok('A14 SM75: before the timed group, P0 is written or predicated only by: the SM filter (if built), one @P1 NANOSLEEP (if built), and ISETP.NE.AND P0, PT, R90, 0x1, PT (R90 = 0: P0 true) once per session',
+               isy == want_p + [fresh] * ng and nsl == (1 if meta.get('sleepb') else 0), isx)
         # A15 (2026-12-14): timer reads. Every CS2R in the body, by position and text: SR_GLOBALTIMERLO into R80 before the group start and R82 after the group end (--gtime),
         # SR_CLOCKLO into R84 before and R86 after (--clock); none other. Their 64 bit destinations never overlap a register the group (or its reload of inputs) uses.
         gi0 = meta['group_index']; glen = 17
         txt_all = [re.sub(r'\s+', ' ', l.split('*/', 1)[1].split(';')[0]).strip() for l in lines]
         cs = [(i, t) for i, t in enumerate(txt_all) if t.startswith('CS2R')]
-        want = ([(lambda i: i < gi0, 'CS2R R80, SR_GLOBALTIMERLO')] if meta.get('gtime') else []) + ([(lambda i: i < gi0, 'CS2R R84, SR_CLOCKLO')] if meta.get('clock') else []) \
-             + ([(lambda i: i >= gi0 + glen, 'CS2R R86, SR_CLOCKLO')] if meta.get('clock') else []) + ([(lambda i: i >= gi0 + glen, 'CS2R R82, SR_GLOBALTIMERLO')] if meta.get('gtime') else [])
-        ok('A15 SM75: timer reads are exactly the expected CS2R (globaltimer R80 / R82, clock R84 / R86) on the right side of the group', len(cs) == len(want) and all(f(i) and t == w for (i, t), (f, w) in zip(cs, want)), cs)
+        (c0, c1), (t0, t1) = meta.get('clk', [84, 86]), meta.get('gt', [80, 82])
+        pm = {int(k): v for k, v in meta.get('regmap', {}).items()}
+        ok('A15 SM75: the layout clock and timer registers are R84, R86, R80, R82 through the register map', [c0, c1, t0, t1] == [pm.get(r, r) for r in (84, 86, 80, 82)], (c0, c1, t0, t1))
+        want = ([(lambda i: i < gi0, 'CS2R R%d, SR_GLOBALTIMERLO' % t0)] if meta.get('gtime') else []) + ([(lambda i: i < gi0, 'CS2R R%d, SR_CLOCKLO' % c0)] if meta.get('clock') else []) \
+             + ([(lambda i: i >= gi0 + glen, 'CS2R R%d, SR_CLOCKLO' % c1)] if meta.get('clock') else []) + ([(lambda i: i >= gi0 + glen, 'CS2R R%d, SR_GLOBALTIMERLO' % t1)] if meta.get('gtime') else [])
+        ok('A15 SM75: timer reads are exactly the expected CS2R on the right side of the group', len(cs) == len(want) and all(f(i) and t == w for (i, t), (f, w) in zip(cs, want)), cs)
         grp_regs = set()
         for b in body[gi0:gi0 + glen]:
             for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ()):
@@ -432,9 +443,10 @@ def check(path):
                 ok(tag + 'C8 store predicates (form 2: @P0 on 0xC0 and 0xD0 as OptiX, the rest unpredicated)', [pred(b) for b in grp[:n - 4]] == ([(7, 0)] * 4 if c8 == 1 else [(0, 0), (0, 0)] + [(7, 0)] * 4), [pred(b) for b in grp[:n - 4]])
                 ok(tag + 'C8 GO unpredicated, load offsets 0x300 0x320 0x3D0 unpredicated, the last closes', pred(grp[n - 4]) == (7, 0) and [offs8(b) for b in grp[n - 3:]] == [0x300, 0x320, 0x3d0] and all(pred(b) == (7, 0) for b in grp[n - 3:]), [hex(offs8(b)) for b in grp[n - 3:]])
                 ok(tag + 'C8 TTUOPEN has NO dual bit and is unpredicated', bit(body[gi], 72) == 0 and pred(body[gi]) == (7, 0), bit(body[gi], 72))
-            if SM == 75:   # A10 SM75: the group is byte for byte the live SM75 IAS group (register fields included)
+            if SM == 75 and not meta.get('remap'):   # A10 SM75: the group is byte for byte the live SM75 IAS group (register fields included)
                 d = open(sys.argv[2], 'rb').read(); gd = [d[0xa750 + 16 * k:0xa750 + 16 * k + 16] for k in range(17)]
                 ok(tag + 'A10 SM75 group equals the SM75 IAS dump byte for byte (file offset 0xa750, 17 instructions)', body[gi:gi + 17] == gd and n == 15)
+            if SM == 75:
                 ok(tag + 'A13 SM75 TTUOPEN has the DUAL bit and is unpredicated', bit(body[gi], 72) == 1 and pred(body[gi]) == (7, 0))
             if SM == 120 and len(sys.argv) > 2 and not meta.get('remap'):   # A10 plain SM120: the group is byte for byte the dump's (register fields included)
                 d = open(sys.argv[2], 'rb').read(); gd = [d[0x20000 - 0x10120 + 16 * k:0x20000 - 0x10120 + 16 * k + 16] for k in range(19)]
@@ -457,13 +469,21 @@ def check(path):
         ok('A6 no other TTU anywhere in the binary', len(hits) == total, (len(hits), total))
         if meta.get('remap') and len(sys.argv) > 2:   # A10 with remap: only register fields may differ
             d = open(sys.argv[2], 'rb').read()
-            dump = [d[0xbb60 + 16 * k:0xbb60 + 16 * k + 16] for k in range(17)] if meta.get('ias') else [d[0x20000 - 0x10120 + 16 * k:0x20000 - 0x10120 + 16 * k + 16] for k in range(19)] if SM == 120 else [d[0x14000 - 0xfb50 + 16 * k:0x14000 - 0xfb50 + 16 * k + 16] for k in range(19)]
+            dump = [d[0xa750 + 16 * k:0xa750 + 16 * k + 16] for k in range(17)] if SM == 75 else [d[0xbb60 + 16 * k:0xbb60 + 16 * k + 16] for k in range(17)] if meta.get('ias') else [d[0x20000 - 0x10120 + 16 * k:0x20000 - 0x10120 + 16 * k + 16] for k in range(19)] if SM == 120 else [d[0x14000 - 0xfb50 + 16 * k:0x14000 - 0xfb50 + 16 * k + 16] for k in range(19)]
             regmask = lambda b: W(b) & ~((0xff << 16) | (0xff << 32) | (0xff << 64)) if low12(b) in (ST, LD) else W(b)
             for gi in groups:
                 same = all(regmask(a) == regmask(b) for a, b in zip(body[gi:gi + len(dump)], dump))
                 ok('A10 remapped group equals the OptiX group except register fields (session at %d)' % gi, same)
             pm = {int(k): v for k, v in meta['regmap'].items()}
             ok('A10 register map is a pair aligned one to one map', len(set(pm.values())) == len(pm) and all(pm[k] % 2 == k % 2 for k in pm))
+            def mapped(b):   # 2026-12-14: the register fields are not free: each must be the dump's register through the map (RZ stays RZ). Before this a wrong store register passed.
+                w = W(b)
+                for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ()):
+                    r = (w >> lo) & 0xff
+                    if r != 255: w = (w & ~(0xff << lo)) | (pm.get(r, r) << lo)
+                return w
+            for gi in groups:
+                ok('A10 remapped group: every register field is the dump register through the register map (session at %d)' % gi, [W(b) for b in body[gi:gi + len(dump)]] == [mapped(b) for b in dump])
         brs = [i for i, b in enumerate(body[:ex]) if low12(b) in (0x947, 0x949, 0x943)]
         if meta.get('rtnn'):
             pass   # rehosted loop (build_rtnn.py): its shape is checked by the L rules below

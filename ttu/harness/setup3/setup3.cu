@@ -1609,7 +1609,7 @@ int main(int argc, char **argv)
             for (unsigned i = 0; i < LANES; ++i) {
                 const unsigned *Q = &o[i * N];
                 if (done[i]) { fprintf(jf, "%snull", i ? "," : ""); continue; }
-                if (Q[84] == 0x77777777u) { fprintf(stderr, "lane %u did not store\n", i); e = cudaErrorUnknown; }
+                if (Q[12] == 0x77777777u && Q[84] == 0x77777777u) { fprintf(stderr, "lane %u did not store\n", i); e = cudaErrorUnknown; }
                 ++active; ++nq[i]; take(i, Q); done[i] = !pend(Q); still += !done[i];
                 fprintf(jf, "%s[%u,%u,%u,%u,%u,%u,%u]", i ? "," : "", Q[3], Q[24], Q[25], Q[40], Q[41], Q[43], Q[2]);
             }

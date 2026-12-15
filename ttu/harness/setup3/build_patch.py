@@ -354,10 +354,10 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         isetp = field(isetp, 24, 90)                  # compare R90 (= 0) instead of R6: P0 true
         INPUTS = sorted({90} | {r + k for b in group if low12(b) == 0x3d1 for r in ((W(b) >> 32) & 0xff, (W(b) >> 64) & 0xff) if r != 255 for k in (0, 1)})
     elif sm == 75:
-        bad = [k for k, v in (('slim', slim), ('loop', loop), ('outer', outer), ('dualgo', dualgo), ('sr133', sr133), ('smfilter', smfilter), ('thrash', thrash), ('hoist', hoist), ('coal', coal),
-               ('sleepb', sleepb), ('remap', remap), ('twice', twice), ('sync', sync), ('preclk', preclk), ('cctl', cctl), ('sibling', sibling), ('compact_out', compact_out),
+        bad = [k for k, v in (('slim', slim), ('loop', loop), ('outer', outer), ('dualgo', dualgo), ('sr133', sr133), ('thrash', thrash), ('hoist', hoist), ('coal', coal),
+               ('preclk', preclk), ('cctl', cctl), ('sibling', sibling),
                ('alu', alu), ('prewarm', prewarm), ('l1t', l1t), ('decoy', decoy), ('aluwarps', aluwarps), ('cesar8', cesar8), ('regs', regs), ('lean', lean), ('ray32', ray32)) if v]
-        assert ias and not bad, '--sm 75: the IAS group only (--ias), plain, --clock and --gtime builds (offending: %s)' % bad
+        assert ias and not bad, '--sm 75: the IAS group only (--ias); plain, --clock, --gtime, --compact-out, --twice, --remap, --sync, --smfilter, --sleepb builds (offending: %s)' % bad
         GROUP_LEN = 17
         group = [d[SM75_GROUP_AT + 16 * k:SM75_GROUP_AT + 16 * k + 16] for k in range(GROUP_LEN)]
         isetp = d[SM75_ISETP_AT:SM75_ISETP_AT + 16]
@@ -785,7 +785,8 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
     elif compact_out:   # only what the checks need: inputs (incl. TTULD destinations) and the clock
         outputs = sorted(set(INPUTS) | ({CLK_START, CLK_START + 1, CLK_END, CLK_END + 1} if clock else set())
                          | ({SM_A, SM_B, SM_ID} if smfilter else set())
-                         | ({GT_START, GT_START + 1, GT_END, GT_END + 1} if gtime else set()))
+                         | ({GT_START, GT_START + 1, GT_END, GT_END + 1} if gtime else set())
+                         | ({42, 43, 44, 45, 48, 49} if sm == 75 else set()))   # SM75 IAS: TTULD 0x380 and 0x3C0 destinations no store reads (the checks and the resume rule need them)
     else:
         outputs = [r for r in OUTPUTS if r <= max_out]
     if sumonly:   # nothing stored per ray: accumulate only (lop3 lut 0xfc = a | b, 0xc0 = a & b)
