@@ -32,15 +32,28 @@ __device__ __forceinline__ unsigned ld(const unsigned *p)
     return v;
 }
 
+__device__ __forceinline__ unsigned long long gtimer()
+{
+    unsigned long long t; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t)); return t;
+}
+
+// cyc[0] = clock64 cycles of the timed loads, cyc[1] = globaltimer ns around them (gap detector), cyc[2], cyc[3] = cycles and ns of a 2 ms
+// spin right after (the launch's clock witness; 2026-12-15, Cashman-laptop, locked clocks). The timed loop itself is unchanged.
 template <bool CG>
 __global__ void chase(const unsigned *a, unsigned start, unsigned warm, unsigned n, unsigned long long *cyc, unsigned *sink)
 {
     unsigned j = start;
     for (unsigned i = 0; i < warm; ++i) j = ld<CG>(a + j);
+    const unsigned long long g0 = gtimer();
     const unsigned long long t0 = clock64();
     for (unsigned i = 0; i < n; ++i) j = ld<CG>(a + j);
     const unsigned long long t1 = clock64();
-    cyc[0] = t1 - t0;
+    const unsigned long long g1 = gtimer();
+    cyc[0] = t1 - t0; cyc[1] = g1 - g0;
+    const unsigned long long w0 = gtimer(), c0 = clock64();
+    unsigned long long w1;
+    do { w1 = gtimer(); } while (w1 - w0 < 2000000ull);
+    cyc[2] = clock64() - c0; cyc[3] = w1 - w0;
     sink[0] = j;   // keeps the chain live; also the next start
 }
 
@@ -103,7 +116,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < lines; ++i) h[(size_t)perm[i] * 32] = perm[(i + 1) % lines] * 32;
     int nsm = 0; { int dv = 0; CK(cudaGetDevice(&dv)); CK(cudaDeviceGetAttribute(&nsm, cudaDevAttrMultiProcessorCount, dv)); }
     unsigned *a, *sink; unsigned long long *cyc;
-    CK(cudaMalloc(&a, words * 4)); CK(cudaMalloc(&sink, 8)); CK(cudaMalloc(&cyc, 8));
+    CK(cudaMalloc(&a, words * 4)); CK(cudaMalloc(&sink, 8)); CK(cudaMalloc(&cyc, 32)); CK(cudaMemset(cyc, 0, 32));
     CK(cudaMemcpy(a, h.data(), words * 4, cudaMemcpyHostToDevice));
     const unsigned n = (unsigned)std::min<size_t>(lines, 20000);   // timed loads per launch
     const unsigned warm = (unsigned)std::min<size_t>(2 * lines, 4000000);
@@ -125,9 +138,11 @@ int main(int argc, char **argv)
     unsigned char *tb = nullptr;
     if (thr) { if (kl > 1024) { fprintf(stderr, "K <= 1024\n"); return 2; } CK(cudaMalloc(&tb, 4u << 20)); CK(cudaMemset(tb, 0, 4u << 20)); }
     if (cold) { CK(cudaMalloc(&fbuf, fn * sizeof(uint4))); CK(cudaMemset(fbuf, 1, fn * sizeof(uint4))); }
-    FILE *jf = fopen(argv[3], "w");
+    FILE *jf = fopen(argv[3], "wx"); if (!jf) { fprintf(stderr, "refuse to overwrite %s\n", argv[3]); return 2; }
     fprintf(jf, "{\"smem\": %d, \"size_kb\": %zu, \"mode\": \"%s\", \"lines\": %zu, \"timed_loads\": %u, \"flush_mb\": %zu, \"cycles_per_load\": [", smem, kb, mode, lines, n, cold ? flush_mb : (size_t)0);
-    for (int rep = 0; rep < 11; ++rep) {
+    std::vector<unsigned long long> extra;
+    const char *re = getenv("CHASE_REPS"); const int reps = re ? atoi(re) : 11;
+    for (int rep = 0; rep < reps; ++rep) {
         unsigned start = 0;
         if (cross) { chase<false><<<1, 1>>>(a, 0, 0, warm, cyc, sink); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
         if (cold) { flush_read<<<nsm * 8, 256>>>(fbuf, fn, sink); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
@@ -137,9 +152,13 @@ int main(int argc, char **argv)
         else if (cg) chase<true><<<1, 1>>>(a, start, w, n, cyc, sink);
         else    chase<false><<<1, 1, smem>>>(a, start, w, n, cyc, sink);
         CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
-        unsigned long long c; CK(cudaMemcpy(&c, cyc, 8, cudaMemcpyDeviceToHost));
+        unsigned long long q[4]; CK(cudaMemcpy(q, cyc, 32, cudaMemcpyDeviceToHost)); const unsigned long long c = q[0]; extra.insert(extra.end(), q + 1, q + 4);
         fprintf(jf, "%s%.2f", rep ? ", " : "", (double)c / n);
     }
+    fprintf(jf, "], \"gt_ns\": [");
+    for (size_t r = 0; r < extra.size() / 3; ++r) fprintf(jf, "%s%llu", r ? ", " : "", extra[3 * r]);
+    fprintf(jf, "], \"wit\": [");   // [cycles, ns] of the spin after each launch (ca, cg, cross, cold only)
+    for (size_t r = 0; r < extra.size() / 3; ++r) fprintf(jf, "%s[%llu, %llu]", r ? ", " : "", extra[3 * r + 1], extra[3 * r + 2]);
     fprintf(jf, "]}\n"); fclose(jf);
     return 0;
 }
