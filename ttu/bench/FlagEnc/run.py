@@ -31,7 +31,8 @@ for name in sel:
     if r.returncode: sys.exit(r.stderr)
     # memdump loads memdump_dev.ptx from its own directory: copy the exe next to the variant ptx
     exe = os.path.join(OUT, 'md_' + name); os.makedirs(exe, exist_ok=True)
-    subprocess.run(['cp', os.path.join(OD, 'memdump'), exe + '/memdump']); subprocess.run(['cp', ptx, exe + '/memdump_dev.ptx'])
+    # FE_MDEXE: a memdump built elsewhere (RTX 2060: /dev/shm/t75/md/memdump)
+    subprocess.run(['cp', os.environ.get('FE_MDEXE', os.path.join(OD, 'memdump')), exe + '/memdump']); subprocess.run(['cp', ptx, exe + '/memdump_dev.ptx'])
     raw = os.path.join(OUT, '%s_%s.bin' % (name, stamp))
     if os.path.exists(raw): sys.exit('exists ' + raw)
     if BUSY_CMD:
@@ -39,7 +40,7 @@ for name in sel:
     else:
         r = subprocess.run(['nvidia-smi', '-i', str(CFG.index), '--query-compute-apps=pid', '--format=csv,noheader'], capture_output=True, text=True)
         if r.stdout.strip(): sys.exit('GPU busy')
-    cmd = ['timeout', '-k', '2', '30', exe + '/memdump', 'read', '--fn', '--fnrel', '-' + OFF, '--method', 'kernel', '--len', WIN, '--out', raw]
+    cmd = ['timeout', '-k', '2', '30', exe + '/memdump', 'read', '--fn', '--fnrel', '-' + OFF, '--method', 'kernel', '--len', WIN, '--out', raw] + (['--cufoff', os.environ['FE_CUFOFF']] if os.environ.get('FE_CUFOFF') else [])   # driver 595: FE_CUFOFF=0x88
     r = subprocess.run(cmd, env=ENV, capture_output=True, text=True)
     print(name, 'exit', r.returncode, r.stdout.strip().splitlines()[-1:] , r.stderr.strip()[-200:])
     if r.returncode: sys.exit('stopping at first failure')

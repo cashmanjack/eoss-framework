@@ -13,7 +13,8 @@
 //       --down K   : after the first window, read K more windows directly below it (same process, same launch), saved as FILE.1, FILE.2, ...;
 //                    highest first, so a bad address loses only the lower windows
 //       --fnrel OFF: A = fnaddr code address + OFF (signed)
-//       --fn       : A = code address of our kernel fnaddr, read from CUfunction+0x68 (host memory)
+//       --fn       : A = code address of our kernel fnaddr, read from CUfunction+0x68 (host memory; driver 580)
+//       --cufoff O : read the code address from CUfunction+O instead (driver 595: 0x88, RTX 2060, 2026-12-14)
 //       --rel OFF  : A = (address of the GAS buffer) + OFF. GPU addresses are randomized per
 //                    process, but code sits at a fixed distance from the GAS (seen with ncu)
 //
@@ -190,7 +191,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: see header of memdump.cu\n"); return 1; }
     std::string mode = argv[1], method = "attr", out, bvh;
-    unsigned long long addr = 0, rel = 0; size_t len = 256; bool self = false, ias = false, optix = true, use_rel = false, fn = false; long long fnrel = 0; int down = 0;
+    unsigned long long addr = 0, rel = 0; size_t len = 256; bool self = false, ias = false, optix = true, use_rel = false, fn = false; long long fnrel = 0; int down = 0; unsigned cufoff = 0x68;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--method") method = argv[++i];
@@ -203,6 +204,7 @@ int main(int argc, char **argv)
         else if (a == "--ias") ias = true;
         else if (a == "--fn") fn = true;
         else if (a == "--fnrel") { fn = true; fnrel = strtoll(argv[++i], 0, 0); }
+        else if (a == "--cufoff") cufoff = (unsigned)strtoul(argv[++i], 0, 0);
         else if (a == "--no-optix") optix = false;
         else if (a == "--down") down = atoi(argv[++i]);
         else { fprintf(stderr, "unknown arg %s\n", a.c_str()); return 1; }
@@ -227,8 +229,8 @@ int main(int argc, char **argv)
     if (self) addr = pa;
     if (fn) {   // code address of fnaddr, from field +0x68 of the driver's CUfunction record (driver 580, found with ncu)
         cudaFunction_t f; CK(cudaGetFuncBySymbol(&f, (const void *)fnaddr));
-        addr = ((const unsigned long long *)f)[13] + fnrel;
-        printf("fnaddr code at 0x%llx (CUfunction+0x68)\n", addr);
+        addr = ((const unsigned long long *)f)[cufoff / 8] + fnrel;   // 0x68 on driver 580; other branches: --cufoff (2026-12-14, 595 on the RTX 2060)
+        printf("fnaddr code at 0x%llx (CUfunction+0x%x)\n", addr, cufoff);
     }
     if (use_rel) { if (!o.gas) { fprintf(stderr, "--rel needs the OptiX run\n"); return 1; } addr = (unsigned long long)o.gas + rel; }
     if (!addr || len == 0 || len > MAX_LEN || (len & 3) || (addr & 3)) {
