@@ -62,9 +62,11 @@ def main():
     os.makedirs(outdir, exist_ok=True)
     ts = time.strftime('%Y%m%dT%H%M%S'); base = os.path.join(os.path.abspath(outdir), '%s_%s' % (name, ts))
     s0, s1 = os.path.join(bdir, 'ias75_s0'), os.path.join(bdir, 'ias75_s1')
+    # '{stage}' in a host argument becomes s0 / s1, so each process writes its own file (raw data is never overwritten)
     args = ['--ias', '--sm75', '--resume', k] + extra
+    a0 = [a.replace('{stage}', base + '_s0') for a in args]; args = [a.replace('{stage}', base + '_s1') for a in args]
     print('%s: stage 0' % name, flush=True)
-    stagegate.suite(s1, [(s0, [rays, 'zero', base + '_s0.json'] + args)], RUN)
+    stagegate.suite(s1, [(s0, [rays, 'zero', base + '_s0.json'] + a0)], RUN)
     out, tris = base + '_s1.json', base + '.tris'
     p = subprocess.run([sys.executable, RUN, s1, rays, 'zero', out] + args + ['--dump-tris', tris], capture_output=True, text=True, timeout=120)
     with open(base + '_stdout.txt', 'x') as f: f.write(p.stdout + '\n--- stderr\n' + p.stderr)
