@@ -136,6 +136,8 @@ def cs2r_globaltimer(rd):
 def ldg_ca64(rd, ra, imm):
     """LDG.E.64.STRONG.SM Rd:Rd+1, [Ra.64 + imm] (L1 allocating, as nvcc 12.8 encodes ld.global.ca.u64, bytes checked 2026-12-07): ldg_ca with size bit 73 (hi word 0xc1ebb00)."""
     assert 0 <= imm < (1 << 23) and rd % 2 == 0 and imm % 8 == 0
+    if _BRA_SM == 75:   # Turing: LDG.E.64.STRONG.CTA, opcode 0x381, as nvcc 12.8 encodes ld.global.ca.u64 for sm_75 (read 2026-12-14; the SM89 opcode is another load there, F907)
+        return _instr(0x7381 | (rd << 16) | (ra << 24) | (imm << 40), 0x1f0b00, 1, 1, 2, 7, 0)
     return _instr(0x7981 | (rd << 16) | (ra << 24) | (imm << 40), 0xc1ebb00, 1, 1, 2, 7, 0)
 
 
@@ -143,6 +145,8 @@ def ldg_ca(rd, ra, imm):
     """LDG.E.STRONG.SM Rd, [Ra.64 + imm] (L1 allocating, as nvcc 12.8 encodes ld.global.ca):
     opcode 0x981, writes scoreboard 2."""
     assert 0 <= imm < (1 << 23)
+    if _BRA_SM == 75:   # Turing: LDG.E.STRONG.CTA (ld.global.ca.u32), see ldg_ca64
+        return _instr(0x7381 | (rd << 16) | (ra << 24) | (imm << 40), 0x1f0900, 1, 1, 2, 7, 0)
     return _instr(0x7981 | (rd << 16) | (ra << 24) | (imm << 40), 0xc1eb900, 1, 1, 2, 7, 0)
 
 
