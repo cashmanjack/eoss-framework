@@ -58,11 +58,12 @@ def compare(j, tree, refs):
         if j['ref'][lane] != r['ref'][lane]: bad.append((0, lane, 'different ray (OptiX answers differ)'))
         d = diff(tree.canon(o), rt.canon(r['out'][lane]))
         if d: bad.append((0, lane, 'registers %s' % d))
-    if j['warps'] > 1:   # lane 0 of every other warp of the running block
-        if len(j['warp_out']) != j['warps'] or len(refs) != j['warps']: bad.append((-1, -1, 'warp_out %d, refs %d, warps %d' % (len(j['warp_out']), len(refs), j['warps'])))
+    if j['warps'] > 1:   # lane 0 of every warp of every block that ran (every block traces the same rays)
+        w16 = j['warps']
+        if len(j['warp_out']) % w16 or not j['warp_out'] or len(refs) != w16: bad.append((-1, -1, 'warp_out %d, refs %d, warps %d' % (len(j['warp_out']), len(refs), w16)))
         else:
-            for w in range(j['warps']):
-                n += 1
-                d = diff(tree.canon(j['warp_out'][w]), refs[w][1].canon(refs[w][0]['out'][0]))
-                if d: bad.append((w, 0, 'registers %s' % d))
+            for k, o in enumerate(j['warp_out']):
+                w = k % w16; n += 1
+                d = diff(tree.canon(o), refs[w][1].canon(refs[w][0]['out'][0]))
+                if d: bad.append((w, 0, 'block %d registers %s' % (k // w16, d)))
     return n, bad

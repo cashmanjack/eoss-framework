@@ -48,5 +48,11 @@ Five repeats per point, with a single session build that stores the same outputs
 ## Soak at 1200 MHz (2026-12-14 night, F913): failed
 Power 45.6 W max, 79 C max, no event reasons. Clock between 1200 and 1215 MHz under full load (limit 0.5 percent) and a GPU wide 0.3 to 0.4 ms stall every 7.2 s. No timed result, so the clock adjusted chase and latency expectations were not produced.
 
-## Memory_5 (sibling L1): not measured (F916)
-Stopped at the two block gate on a check of mine that compared unfinished first session answers with OptiX. No counter run. Prediction items 5 and 8 remain unscored.
+## Memory_5 (sibling L1), counts (F919; earlier stops F916, F917, resolved by F918)
+| SMs querying | Busiest SM share of traversal L1 sectors | Repeats |
+|---|---|---|
+| one (SM 0, 1 or 6) | 0.49 to 0.51 | 9 |
+| two, pair 0,1 or 2,3 | 0.49 to 0.50 | 4 |
+| two, 0,2 or 1,2 | 0.22 to 0.26 | 4 |
+
+SMs 2k and 2k+1 split a query's L1 accesses between their caches, as on Ada. Counts only. Prediction items 5 (pair throughput) and 8 (warm trace cost on the sibling) are timing items and remain unscored.
