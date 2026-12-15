@@ -1,0 +1,43 @@
+# RTX 2060 Mobile (SM75): core set results (Phase D), 2026-12-14 night
+
+Predictions: model/predictions_2060.md (committed 6862f5f before any benchmark). Plain CUDA results: model/results_2060_plain.md. Raw files are private (notes/sm75/). Driver 595.112.07 (not validated for TTU; Ada data is on 580).
+
+**No timed result is scored.** The three minute all SM soak at locked clocks (1500 MHz SM, 5410 MHz memory) failed: 87 C (limit 85), thermal slowdown in about half the samples, clock down to 1350 MHz, and a 350 to 380 us gap about every 7 s of unknown cause (F908).
+
+## Completed (no timing)
+| Item | Result | Finding |
+|---|---|---|
+| Traversal resume on SM75 | 17 scenes, all 32 lanes bit exact against OptiX and a CPU closest hit, up to 9 sessions | F909 |
+| Build extensions (compact out, twice, remap, sync, SM filter, sleep) | checker, stage 0, one warp stage 1 exact on hit and miss | F910 |
+| Memory_2, counter method | see below | F911 |
+| Sphere_1 correctness, GAS walk, Memory_5 kernel gates | pass | F912 |
+| TTUCCTL encoding, offline | cannot be established for SM75 without guessing; not executed | |
+
+## Memory_2 (refetched share of the second session; two ray pools)
+| Rays | Footprint KB (mean) | Pool 1 | Pool 2 |
+|---|---|---|---|
+| 1 | 3.7 | 0.15 | 0.00 |
+| 2 | 8.8 | 0.44 | 0.30 |
+| 4 | 10.2 | 0.57 | 0.46 |
+| 8 | 23.8 | 0.12 | -0.01 |
+| 16 | 43.1 | 0.67 | 0.51 |
+| 24 | 47.9 | 0.52 | 0.92 |
+| 32 | 88.4 | 1.13 | 0.81 |
+| 40 | 121.9 | 1.61 | 1.16 |
+| 48 | 160.2 | 1.18 | 1.18 |
+| 64 | 223.1 | 0.80 | 0.61 |
+| 96 | 387.8 | 1.23 | 0.80 |
+| 128 | 625.2 | 0.85 | 0.88 |
+| 192 | 626.6 | 0.97 | 0.94 |
+| 256 | 844.8 | 0.93 | 0.96 |
+| 384 | 876.9 | 1.01 | 1.00 |
+| 512 | 867.8 | 1.03 | 1.05 |
+
+Footprint = fills of the single session build above stage 0, in 32 byte sectors. Small footprints are small differences on top of about 13,800 input load fills, so those rows are noisy. Values above 1 (second session fetches more than the single session footprint) are unexplained.
+
+## Predictions
+| # | Prediction | Outcome |
+|---|---|---|
+| 1 (exactness part) | bit exact against OptiX and CPU, p 0.9 | held |
+| 1 to 6 (timings), 8 to 10, 11, 12 | | not scored (soak failed) |
+| 7 (counter form) | none refetched below 40 KB, above 0.5 by 100 KB | first half MISSED (0.3 to 0.9 at several points under 50 KB), second half held |
