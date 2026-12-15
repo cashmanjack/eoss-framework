@@ -344,6 +344,23 @@ def check(path):
             txt = [re.sub(r'\s+', ' ', l.split('*/', 1)[1].split(';')[0]).strip() for l in lines[:gi0]]
             isx = [t for t in txt if t.startswith('ISETP') or ' P0,' in t or t.startswith('@')]
             ok('A14 SM75: the only instruction before the group that writes P0 (or is predicated) is ISETP.NE.AND P0, PT, R90, 0x1, PT (R90 = 0: P0 true)', isx == ['ISETP.NE.AND P0, PT, R90, 0x1, PT'], isx)
+        # A15 (2026-12-14): timer reads. Every CS2R in the body, by position and text: SR_GLOBALTIMERLO into R80 before the group start and R82 after the group end (--gtime),
+        # SR_CLOCKLO into R84 before and R86 after (--clock); none other. Their 64 bit destinations never overlap a register the group (or its reload of inputs) uses.
+        gi0 = meta['group_index']; glen = 17
+        txt_all = [re.sub(r'\s+', ' ', l.split('*/', 1)[1].split(';')[0]).strip() for l in lines]
+        cs = [(i, t) for i, t in enumerate(txt_all) if t.startswith('CS2R')]
+        want = ([(lambda i: i < gi0, 'CS2R R80, SR_GLOBALTIMERLO')] if meta.get('gtime') else []) + ([(lambda i: i < gi0, 'CS2R R84, SR_CLOCKLO')] if meta.get('clock') else []) \
+             + ([(lambda i: i >= gi0 + glen, 'CS2R R86, SR_CLOCKLO')] if meta.get('clock') else []) + ([(lambda i: i >= gi0 + glen, 'CS2R R82, SR_GLOBALTIMERLO')] if meta.get('gtime') else [])
+        ok('A15 SM75: timer reads are exactly the expected CS2R (globaltimer R80 / R82, clock R84 / R86) on the right side of the group', len(cs) == len(want) and all(f(i) and t == w for (i, t), (f, w) in zip(cs, want)), cs)
+        grp_regs = set()
+        for b in body[gi0:gi0 + glen]:
+            for lo in ((32, 64) if low12(b) == ST else (16, 64) if low12(b) == LD else ()):
+                r = (W(b) >> lo) & 0xff
+                if r != 255: grp_regs |= {r, r + 1}
+        tdst = set()
+        for i, t in cs:
+            r = int(re.match(r'CS2R R(\d+),', t).group(1)); tdst |= {r, r + 1}
+        ok('A15 SM75: timer registers do not overlap any group register', not (tdst & grp_regs), sorted(tdst & grp_regs))
     if meta.get('aluwarps'):   # Sched_2: the ALU path (after the main EXIT and BRA self) is checked as well
         ap = meta['apath']; alast = next(i for i in range(ap, len(body)) if low12(body[i]) == 0x94d and pred(body[i]) == (7, 0))
         afails = [i for i in range(ap, alast + 2) if dec.decode(0, body[i]).n_failed]
@@ -612,7 +629,7 @@ def check(path):
         gt = lambda b, rd: low12(b) == 0x805 and (W(b) >> 16) & 0xff == rd and (W(b) >> 72) & 0xff == 0x52
         k = 1 if meta.get('clock') else 0
         g0r, g1r = meta.get('gt', [22, 24])
-        ok('gtime: global timer reads around the clock reads', gt(body[g - 1 - k], g0r) and gt(body[g + 20 + k], g1r), (g0r, g1r))
+        ok('gtime: global timer reads around the clock reads', gt(body[g - 1 - k], g0r) and gt(body[g + meta.get('group_len', 19) + 1 + k], g1r), (g0r, g1r))   # group_len: 19 for the GAS group (unchanged: g + 20), 17 for the IAS group
     if meta.get('sync'):
         k = (1 if meta.get('clock') else 0) + (1 if meta.get('gtime') else 0)
         b = body[g - 1 - k - nb]

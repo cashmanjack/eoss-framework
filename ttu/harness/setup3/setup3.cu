@@ -207,6 +207,16 @@ extern "C" __global__ void tlb_touch(const uint4 *p, size_t pages, unsigned *sin
 // streams ordinary cached loads (ld.ca) over its own buffer PASSES times, then sets flag2 (the TTU warp waits for it before its second session). Flags: byte 0 flag1, byte 128 flag2, byte 256 ticket.
 struct SibStat { volatile unsigned ready, sm, timedout, pad; volatile unsigned long long t0, t1, acc; volatile unsigned ready2, sm2, pad2, pad3; };   // ready2, sm2: the second fence block (q21 mode 6 / SIB_SM2)
 __device__ static unsigned long long gtimer_() { unsigned long long t; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t)); return t; }
+// --clkwit US (Phase D runner, Cashman-laptop 2026-12-14): a plain one warp kernel after each ttu_one launch: SM clock64 cycles over US microseconds of globaltimer, and its SM.
+// globaltimer on the RTX 2060 moves in 32 ns steps with jumps of about 1 us (gtime_probe), so a 200 us window gives the clock to about 0.5 percent.
+__global__ void clkwit_k(unsigned long long *o, unsigned long long ns) {
+    if (threadIdx.x) return;
+    unsigned long long g0 = gtimer_(), c0, c1, g1; asm volatile("mov.u64 %0, %%clock64;" : "=l"(c0));
+    do { g1 = gtimer_(); } while (g1 - g0 < ns);
+    asm volatile("mov.u64 %0, %%clock64;" : "=l"(c1)); o[0] = c1 - c0; o[1] = g1 - g0; o[2] = smid_();
+}
+// --settle MS: every SM busy for MS ms of globaltimer before the first launch (from idle the RTX 2060 needs about 0.4 s to climb from 300 to 1920 MHz)
+__global__ void settle_k(unsigned long long ns) { const unsigned long long g0 = gtimer_(); while (gtimer_() - g0 < ns) { } }
 // ---- TPC sharing study T4 (--victim SM:TYPE): a persistent plain CUDA block on SM `target` that runs fixed chunks until the host sets *stop, beside the ttu_one launches.
 //   TYPE 0 lat: one thread, dependent loads over a 16 KB ring (every load timed). 1 l1: 256 threads re read one 32 KB window (L1 heavy, no DRAM). 2 dram: 384 threads stream a 1 GB buffer.
 //   Sample per chunk: [0] gtimer start, [1] gtimer end, [2] SM clocks of the chunk, [3] probe loads under 150 clocks (L1 hits), [4] probe loads. Thread 0 times the probes (l1: one dependent ring load per sweep, in the window).
@@ -499,7 +509,7 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false, poke_leaf = false, poke_window = false, poke_pad = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false, sm75 = false; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false, sm75 = false; int clkwit_us = 0, settle_ms = 0; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
     const char *probe_file = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
@@ -543,6 +553,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--optix-clk")) oclk = 1;   // HG_1 (hg1_dev.cu PTX): the timed OptiX launches (--optix-repeat) run with params.oclk = 1 (no instance node read) and the raygen probes ta, tb, tc, td of every launch index go to the JSON ("optix_clk"); --flush MB flushes L2 before each
         else if (!strcmp(argv[a], "--optix-nrep") && a + 1 < argc) onrep = atoi(argv[++a]);   // HG_1b (hg1b_dev.cu PTX): traces per raygen (1..3)
         else if (!strcmp(argv[a], "--optix-rot")) orot = 1;   // HG_1b: trace k uses the ray of launch index (i + k) mod n
+        else if (!strcmp(argv[a], "--clkwit") && a + 1 < argc) clkwit_us = atoi(argv[++a]);   // per launch clock witness (see clkwit_k), JSON "wit": [cycles, ns, sm] per launch, "wit_pre" before the first
+        else if (!strcmp(argv[a], "--settle") && a + 1 < argc) settle_ms = atoi(argv[++a]);   // settle_k on every SM before the first launch (and before wit_pre)
         else if (!strcmp(argv[a], "--lclock")) lclock = 1;   // HG_1: build_patch --lclock --slim --remap --loop binary: per lane clock start and end (words 88, 89 and 92, 93 of the record); the JSON warp_clk is [min start, max end] over the 32 lanes
         else if (!strcmp(argv[a], "--blockrays")) blockrays = 1;
         else if (!strcmp(argv[a], "--optix-clear")) optix_clear = true;   // F722: fill the OptiX output (32 bytes per ray) with 0x77 before every timed OptiX launch, as the quick loop does for ours
@@ -1283,6 +1295,12 @@ int main(int argc, char **argv)
     auto u64 = [](const unsigned *R, int r) { return ((unsigned long long)R[r + 1] << 32) | R[r]; };
     cudaError_t e = cudaSuccess;
     cudaEvent_t ev_a, ev_b; CK(cudaEventCreate(&ev_a)); CK(cudaEventCreate(&ev_b));
+    unsigned long long *dwit = nullptr, wit[3] = {0, 0, 0}, wit_pre[3] = {0, 0, 0};
+    if (clkwit_us > 0 || settle_ms > 0) {
+        CK(cudaMalloc((void **)&dwit, 64));
+        if (settle_ms > 0) { settle_k<<<NSM * 2, 32>>>((unsigned long long)settle_ms * 1000000ull); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
+        if (clkwit_us > 0) { clkwit_k<<<1, 32>>>(dwit, (unsigned long long)clkwit_us * 1000ull); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); CK(cudaMemcpy(wit_pre, dwit, 24, cudaMemcpyDeviceToHost)); }
+    }
     std::vector<unsigned> first;
     std::vector<int> ran_blocks;
     fprintf(jf, ",\n \"blocks\": %d, \"sms\": [%u, %u],\n \"launches\": [", blocks, sm_a, sm_b);
@@ -1359,6 +1377,7 @@ int main(int argc, char **argv)
         if (e == cudaSuccess) e = comp || vic_sm >= 0 ? cudaEventSynchronize(ev_b) : cudaDeviceSynchronize();   // with the persistent compute kernel running, only wait for this launch
         if (e != cudaSuccess) break;
         const double w_after = now_s(); const unsigned long long c_after = csample();
+        if (clkwit_us > 0) { clkwit_k<<<1, 32>>>(dwit, (unsigned long long)clkwit_us * 1000ull); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); CK(cudaMemcpy(wit, dwit, 24, cudaMemcpyDeviceToHost)); }
         if (probe_file) {
             const unsigned nsec = (unsigned)(bs.outputSizeInBytes / 32); static unsigned *dord = nullptr, *dlat = nullptr; static std::mt19937 prg(4242);
             if (!dord) { CK(cudaMalloc((void **)&dord, nsec * 4)); CK(cudaMalloc((void **)&dlat, nsec * 4)); }
@@ -1374,7 +1393,9 @@ int main(int argc, char **argv)
         }
         float launch_ms = 0; CK(cudaEventElapsedTime(&launch_ms, ev_a, ev_b));
         char cinfo[400] = ""; if (comp) snprintf(cinfo, sizeof cinfo, ", \"citers\": %llu, \"cwin_s\": %.6f, \"clat_cyc\": %llu, \"clat_n\": %llu", c_after - c_before, w_after - w_before, clat_s - lat_b[0], clat_n - lat_b[1]);
-        { const size_t cl = strlen(cinfo); snprintf(cinfo + cl, sizeof cinfo - cl, ", \"t0\": %.6f, \"t1\": %.6f", w_before, w_after); }   // Conc_1 clock sampling: CLOCK_MONOTONIC stamps of this launch
+        { const size_t cl = strlen(cinfo); snprintf(cinfo + cl, sizeof cinfo - cl, ", \"t0\": %.6f, \"t1\": %.6f", w_before, w_after); }
+        if (clkwit_us > 0) { const size_t cl = strlen(cinfo); snprintf(cinfo + cl, sizeof cinfo - cl, ", \"wit\": [%llu, %llu, %llu]%s", wit[0], wit[1], wit[2], "");
+            if (it == 0) { const size_t c2 = strlen(cinfo); snprintf(cinfo + c2, sizeof cinfo - c2, ", \"wit_pre\": [%llu, %llu, %llu]", wit_pre[0], wit_pre[1], wit_pre[2]); } }   // Conc_1 clock sampling: CLOCK_MONOTONIC stamps of this launch
         if (quick && it < repeat - 1) { fprintf(jf, "%s{\"ms\": %.6f%s}", it ? ", " : "", launch_ms, cinfo); continue; }
         std::vector<unsigned> o(out.size());
         if (coal) {   // compact records (4 words per ray): copy only those, then expand in place, last record first (record i is written at N i >= 4 i, never over a compact record still to be read)
@@ -1405,7 +1426,8 @@ int main(int argc, char **argv)
         bool same = rb == ran_blocks;
         if (!quick) for (int b : rb)
             for (unsigned i = 0; i < LANES; ++i)
-                for (int r : {2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71})
+                for (int r : (sm75 ? std::vector<int>{2, 3, 6, 7, 24, 25, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53}   // --sm75: the IAS group's load destinations (0x310 high word = leaf address: same every launch)
+                                   : std::vector<int>{2, 3, 30, 31, 32, 33, 34, 35, 44, 45, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71}))
                     same &= o[((size_t)b * LANES + i) * N + r] == first[((size_t)b * LANES + i) * N + r];
         same_all &= same;
         bool lanes_eq = true;
@@ -1432,10 +1454,11 @@ int main(int argc, char **argv)
             fprintf(jf, "%s], \"gt\": [", wc.c_str());
             for (int w = 0; w < warps; ++w) {
                 const unsigned *L0 = &B0[(32 * w) * N];
-                fprintf(jf, "%s[%llu,%llu]", w ? "," : "", u64(L0, 22), u64(L0, 24));
+                fprintf(jf, "%s[%llu,%llu]", w ? "," : "", u64(L0, sm75 ? 80 : 22), u64(L0, sm75 ? 82 : 24));   // --sm75: build_patch puts the global timer in R80, R82
             }
             fprintf(jf, "], \"res\": [");   // lane 0 of every warp: registers 3 (hit), 32, 33, 44 (prim), 45 (-t)
-            for (int w = 0; w < warps; ++w) { const unsigned *L0 = &B0[(32 * w) * N]; fprintf(jf, "%s[%u,%u,%u,%u,%u]", w ? "," : "", L0[3], L0[32], L0[33], L0[44], L0[45]); }
+            for (int w = 0; w < warps; ++w) { const unsigned *L0 = &B0[(32 * w) * N];   // --sm75 (IAS group): 3 hit, 24 u (sign = face), 25 v, 40 prim | flags, 41 -t
+                if (sm75) fprintf(jf, "%s[%u,%u,%u,%u,%u]", w ? "," : "", L0[3], L0[24], L0[25], L0[40], L0[41]); else fprintf(jf, "%s[%u,%u,%u,%u,%u]", w ? "," : "", L0[3], L0[32], L0[33], L0[44], L0[45]); }
             fprintf(jf, "]}");
             if (bi == 0) wc0 = wc;
         }

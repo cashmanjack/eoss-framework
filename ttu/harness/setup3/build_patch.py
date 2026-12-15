@@ -329,8 +329,10 @@ def cctl_loop_words(stage, ns):
 
 def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out=95, preclk=False, barnops=1,
           twice=False, compact_out=False, smfilter=False, gtime=False, remap=False, thrash=0, sr133=False, dualgo=False, sleepb=0, alu=0, slim=False, loop=0, outer=0, stride=0, lean=False, hoist=False, coal=False, lean_ld=False, lean_st=False, cctl=False, ias=False, prewarm=0, l1t=0, l1t_nofirst=False, sectors=1, bypass=False, decoy=False, bypass_first=False, sibling=False, ownfence=False, sibccctl=False, ownccctl=False, delay=0, stream=0, lclock=False, aluwarps=False, aluiters=600, aludelay=0, ttuwarp=0, aluunroll=12, same_record=False, sm=89, cesar8=0, emit=False, cctlloop=0, cctlns=0, sumonly=False, nocommit=False, ray32=False):
-    global INPUTS, GROUP_LEN, _BRA_SM
+    global INPUTS, GROUP_LEN, _BRA_SM, GT_START, GT_END
     _BRA_SM = sm
+    if sm == 75:   # 2026-12-14: the SM75 IAS group uses R24:R25 (0x300 load, 0x180 store), so the global timer reads go to R80:R81 and R82:R83 (no group register, no template role)
+        GT_START, GT_END = 80, 82
     if emit:   # rehosting (Jack 2026-11-24): the group and the ISETP come from the EoSS encoder (ttu/rehost/emit_group.py), no dump is opened, no OptiX byte is read.
         import inspect
         sg = inspect.signature(build).parameters
@@ -353,9 +355,9 @@ def build(stage, binpath, dump, out, clock=False, sync=False, regs=None, max_out
         INPUTS = sorted({90} | {r + k for b in group if low12(b) == 0x3d1 for r in ((W(b) >> 32) & 0xff, (W(b) >> 64) & 0xff) if r != 255 for k in (0, 1)})
     elif sm == 75:
         bad = [k for k, v in (('slim', slim), ('loop', loop), ('outer', outer), ('dualgo', dualgo), ('sr133', sr133), ('smfilter', smfilter), ('thrash', thrash), ('hoist', hoist), ('coal', coal),
-               ('sleepb', sleepb), ('remap', remap), ('twice', twice), ('sync', sync), ('gtime', gtime), ('preclk', preclk), ('cctl', cctl), ('sibling', sibling), ('compact_out', compact_out),
+               ('sleepb', sleepb), ('remap', remap), ('twice', twice), ('sync', sync), ('preclk', preclk), ('cctl', cctl), ('sibling', sibling), ('compact_out', compact_out),
                ('alu', alu), ('prewarm', prewarm), ('l1t', l1t), ('decoy', decoy), ('aluwarps', aluwarps), ('cesar8', cesar8), ('regs', regs), ('lean', lean), ('ray32', ray32)) if v]
-        assert ias and not bad, '--sm 75: the IAS group only (--ias), plain or --clock builds (offending: %s)' % bad
+        assert ias and not bad, '--sm 75: the IAS group only (--ias), plain, --clock and --gtime builds (offending: %s)' % bad
         GROUP_LEN = 17
         group = [d[SM75_GROUP_AT + 16 * k:SM75_GROUP_AT + 16 * k + 16] for k in range(GROUP_LEN)]
         isetp = d[SM75_ISETP_AT:SM75_ISETP_AT + 16]
