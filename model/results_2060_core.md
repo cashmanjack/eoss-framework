@@ -40,4 +40,10 @@ Footprint = fills of the single session build above stage 0, in 32 byte sectors.
 |---|---|---|
 | 1 (exactness part) | bit exact against OptiX and CPU, p 0.9 | held |
 | 1 to 6 (timings), 8 to 10, 11, 12 | | not scored (soak failed) |
-| 7 (counter form) | none refetched below 40 KB, above 0.5 by 100 KB | first half MISSED (0.3 to 0.9 at several points under 50 KB), second half held |
+| 7 (counter form) | none refetched below 40 KB, above 0.5 by 100 KB | UNSCORED (revisited 2026-12-15, F914; the earlier half score is withdrawn) |
+
+## Memory_2 revisit (2026-12-15, F914): unscored
+Five repeats per point, with a single session build that stores the same outputs as the two session build. Fill counts vary up to 2 times between identical runs; the matching denominator changes the medians little; some points stay above 1 in all repeats (unexplained). CPU replay of the entered nodes: 9 KB at 4 rays, 14 KB at 8, 40 to 50 KB at 32, 65 to 70 KB at 48, 115 KB at 96, against single session fills of 13, 18 to 24, 60 to 110, 130 to 190 and 350 to 420 KB (32 byte sectors times fills; the fills include leaf data, the replay does not). The table above shows last night's two pools and must not be read as a capacity curve.
+
+## Soak at 1200 MHz (2026-12-14 night, F913): failed
+Power 45.6 W max, 79 C max, no event reasons. Clock between 1200 and 1215 MHz under full load (limit 0.5 percent) and a GPU wide 0.3 to 0.4 ms stall every 7.2 s. No timed result, so the clock adjusted chase and latency expectations were not produced.

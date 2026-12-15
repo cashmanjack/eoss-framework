@@ -28,6 +28,7 @@
 //     --sms A,B      the SMs allowed to run (VIRTUALSMID; words 18, 19), default 0,0
 //     --flush MB     before every ttu_one launch, a plain kernel reads MB megabytes (L2 eviction)
 //     --dump-gas F   write the GAS bytes to F
+//     --dump-ias F   with --ias: write the IAS buffer bytes to F (refuses to overwrite)
 //     --thrash       allocate a 4 MB buffer; words 26, 27 = buffer + 128 x lane (for build_patch --thrash)
 //     --thrash-gas   (with --thrash) words 26, 27 = the GAS start + 128 x lane instead (build_patch --prewarm / --thrash N then load the BVH lines with ordinary loads)
 //     --resume K     then up to K follow up queries per lane, built as OptiX's loop builds them
@@ -509,7 +510,7 @@ int main(int argc, char **argv)
     bool leaf_far = false; unsigned long long lf_ans = 0, lf_pend = 0, lf_lanes = 0;
     bool aabb = false;   // rehosting R1: custom primitive GAS (one AABB per scene triangle: the box of its three vertices), OptiX reference with an intersection program that logs its calls
     bool poke_cycle_ok = false, poke_leaf = false, poke_window = false, poke_pad = false; const char *poke_file = nullptr;   // --poke FILE (Dag_1, 2026-12-06): after the OptiX reference launch, write the int32 words of FILE into the device GAS (poke.h: checks, tree/dag/cycle classification, cycles refused), read back and compare
-    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false, sm75 = false; int clkwit_us = 0, settle_ms = 0; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; std::string refit, refit_mode;
+    bool ray32 = false, noclear = false, optix_clear = false; bool omm4 = false; int omm_level = 0, omm_flag = 0; bool gopaque = false; unsigned imask = 255; std::string imat = "id"; bool ias = false, sm120 = false, sm75 = false; int clkwit_us = 0, settle_ms = 0; bool decoy = false, thrash_near = false, thrash_node = false; size_t tlbpages = 0; bool run_ttu = true, thrash = false, thrash_gas = false; unsigned thrash_lane = 128; int resume = 0; const char *dump_tris = nullptr; long long start_off = -1; unsigned start_flags = 0x2484000u; std::string start_path; bool use_path = false; const char *start_file = nullptr; int slim = 0; int loopk = 0; std::set<unsigned> smset; const char *dump_final = nullptr; int blockrays = 0; int outer = 1, quick = 0, lean = 0, coal = 0; const char *dump_ref = nullptr; int optix_repeat = 0; double optix_energy_s = 0; int oclk = 0, lclock = 0, onrep = 1, orot = 0; int smem = 0; int passes = 1; std::string sched; int active = 32; std::vector<int> wact; std::string compute_opt; int ccarve = -1, csmem = 0; std::string idle = "mask"; int repeat = 1, warps = 1, blocks = 1; unsigned sm_a = 0, sm_b = 0; double flush_mb = 0; std::string scene = "tri1", scene2; int tcarve = -1; int vic_sm = -1, vic_type = 0; const char *dump = nullptr; const char *dump_ias = nullptr; std::string refit, refit_mode;
     const char *probe_file = nullptr;
     for (int a = 6; a < argc; ++a) {
         if (!strcmp(argv[a], "--no-ttu")) run_ttu = false;
@@ -585,6 +586,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--victim") && a + 1 < argc) { if (sscanf(argv[++a], "%d:%d", &vic_sm, &vic_type) != 2 || vic_sm < 0 || vic_type < 0 || vic_type > 2) { fprintf(stderr, "--victim SM:TYPE\n"); return 2; } }
         else if (!strcmp(argv[a], "--scene2") && a + 1 < argc) scene2 = argv[++a];   // TPC sharing study: blocks on SM B (--sms, --smfilter build) trace their own GAS of this scene (a separate build, also when the name equals --scene)
         else if (!strcmp(argv[a], "--dump-gas") && a + 1 < argc) dump = argv[++a];
+        else if (!strcmp(argv[a], "--dump-ias") && a + 1 < argc) dump_ias = argv[++a];   // --ias: the instance acceleration structure buffer (OptiX data: keep private)
         else if (!strcmp(argv[a], "--resume") && a + 1 < argc) resume = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--dump-tris") && a + 1 < argc) dump_tris = argv[++a];
         else if (!strcmp(argv[a], "--start-file") && a + 1 < argc) start_file = argv[++a];
@@ -780,6 +782,7 @@ int main(int argc, char **argv)
         OX(optixAccelBuild(ctx, 0, &ao, &ib, 1, itmp, ibs.tempSizeInBytes, iasbuf, ibs.outputSizeInBytes, &ih, nullptr, 0));
         CK(cudaDeviceSynchronize()); CK(cudaFree((void *)itmp));
         CK(cudaMemcpy(&ias_off, (void *)(iasbuf + 0x20), 8, cudaMemcpyDeviceToHost));
+        if (dump_ias) { std::vector<unsigned char> b(ias_size); CK(cudaMemcpy(b.data(), (void *)iasbuf, ias_size, cudaMemcpyDeviceToHost)); FILE *f = fopen(dump_ias, "wbx"); if (!f) { fprintf(stderr, "refuse to overwrite %s\n", dump_ias); return 2; } fwrite(b.data(), 1, b.size(), f); fclose(f); }
     }
 
     // ---- pipeline -------------------------------------------------------------
