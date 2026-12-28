@@ -24,13 +24,13 @@ def run_scene(binp, scene, rep):
         os.killpg(pr.pid, signal.SIGKILL); pr.communicate(); return 'timeout or hang', None
     if 'Permission denied' in out or 'No such file' in out or 'refus' in out.lower(): sys.exit('STOP harness error: ' + out[-400:])
     if pr.returncode in (124, 137): return 'timeout or hang', out[-300:]
-    if 'ttu_one: no error' in out and 'exit 0' in out and ' results same every launch: 1' in out:
+    if 'ttu_one: no error' in out and 'exit 0' in out:   # IAS builds put per launch addresses in some registers, so 'results same every launch' is 0 for the base too; the masked comparison below handles it
         j = json.load(open(jo)); os.remove(jo); return 'ran', j
     return 'fault', out[-500:]
 def decode(j, mask):
     o = j['out']; agree = all(o[l][k] == o[0][k] for l in range(32) for k in range(len(o[0])) if k not in mask)
     h = o[0]; return {'R3': hex(h[3]), 'R6': hex(h[6]), 'R7': hex(h[7]), 'R24': hex(h[24]), 'R25': hex(h[25]), 'R26': hex(h[26]), 'R27': hex(h[27]), 't_R7': f32(h[7]), 'u_R24': f32(h[24]), 'v_R25': f32(h[25]), 'lanes_agree': agree}
-def cyc(j): return [l['warp_clk'][0][1] - l['warp_clk'][0][0] for l in j['launches']]
+def cyc(j): return [l['ms'] for l in j['launches']]   # IAS builds: the warp_clk columns are not clock values here (register layout), so the launch time in ms (cuda events, one warp) is the session proxy
 def health():
     c, j = run_scene(path('base', 0), 'tri1', 1); time.sleep(2); left = v.compute_pids(); return c == 'ran' and not left, (c, left)
 def go(outd, names):
@@ -45,7 +45,7 @@ def go(outd, names):
             a, b, c = jb['out'], jb2['out'], jv['out']; mask = {k for l in range(32) for k in range(len(a[l])) if a[l][k] != b[l][k]} | {84, 85, 86, 87}
             diffcols = sorted({k for l in range(32) for k in range(len(a[l])) if k not in mask and a[l][k] != c[l][k]})
             cbm = run_scene(path('base', 1), sc, 30); cvm = run_scene(path(n, 1), sc, 30)
-            r[sc] = {'base': decode(jb, mask), 'variant': decode(jv, mask), 'differing_columns': diffcols, 'cycles_base': int(st.median(cyc(cbm[1]))), 'cycles_variant': int(st.median(cyc(cvm[1]))) if cvm[0] == 'ran' else cvm[0]}
+            r[sc] = {'base': decode(jb, mask), 'variant': decode(jv, mask), 'differing_columns': diffcols, 'cycles_base': round(st.median(cyc(cbm[1])), 4), 'cycles_variant': round(st.median(cyc(cvm[1])), 4) if cvm[0] == 'ran' else cvm[0]}
             print(n, sc, 'base', {k: r[sc]['base'][k] for k in ('R3', 't_R7', 'u_R24', 'v_R25')}, 'variant', {k: r[sc]['variant'][k] for k in ('R3', 't_R7', 'u_R24', 'v_R25', 'lanes_agree')}, 'cols', diffcols, 'cycles', r[sc]['cycles_base'], r[sc]['cycles_variant'], flush=True)
         r['class'] = cls
         if cls != 'ran':
