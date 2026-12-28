@@ -79,7 +79,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
     std::vector<float4> q1(1, make_float4(10.f, 10.f, 10.f, 0.f)); std::vector<int> active, next;   // the address ray starts outside the data: it is offered nothing
     const unsigned start_flags = 0x2484000u;
     FILE *jf = fopen(json, "w"); fprintf(jf, "{\n \"e2e_reps\": %d, \"dry\": %d, \"first\": %d, \"pts\": %d, \"queries\": %d, \"r0\": %.9g,\n \"reps\": [", reps, (int)dry, (int)first, npts, nq, r0);
-    size_t unfinished = 0;
+    size_t unfinished = 0; const bool tolerate_unf = getenv("E2E_TOLERATE") != nullptr;
     CUdeviceptr tmp = 0; size_t tmp_bytes = 0, gas_bytes = 0; std::vector<CUdeviceptr> slots;   // the tree buffers
     for (int rep = 0; rep < reps; ++rep) {
         double ph[PH_N] = {0}; std::string rounds_js;
@@ -180,11 +180,13 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             // ---- next round's queries ----
             next.clear();
             for (int i = 0; i < na; ++i) {
-                if (!dry && (stat[i] & 2u)) ++unfinished;
+                const bool unf = !dry && (stat[i] & 2u);
+                if (unf) ++unfinished;
+                if (unf && tolerate_unf) continue;   // E2E_TOLERATE=1 (Knn_4): an unfinished query is counted as a failure and dropped, the search goes on without it
                 if (dry || !(stat[i] & 1u)) next.push_back(active[i]);
             }
             char js[96]; snprintf(js, sizeof js, "%s[%d, %.9g, %d, %zu]", rd > 1 ? ", " : "", rd, r, na, next.size()); rounds_js += js;
-            if (unfinished) { fprintf(stderr, "e2e: %zu unfinished queries in round %d\n", unfinished, rd); return 4; }
+            if (unfinished && !tolerate_unf) { fprintf(stderr, "e2e: %zu unfinished queries in round %d\n", unfinished, rd); return 4; }
             active.swap(next); r = r * 2.0f;
             lap(PH_HOST);
         }
