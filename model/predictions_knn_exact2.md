@@ -12,3 +12,8 @@ CPU diagnosis of F750's failures (ttu/bench/Knn_6/diag.py, written before the ne
 - K6 ours wins every set at device scope and in the whole call, margins: uniform 4.5 to 7, Porto 2.0 to 2.7, Glove 2.7 to 3.5, Gowalla 1.3 to 1.8.
 - K7 energy per query, whole call: ours below hubs on all four sets, hubs over ours 1.5 to 6.
 - K8 the tuned radius is within 15 percent of the automatic one on every set (factor 1/8 to 1/2 best).
+
+## Added before the run (2026-12-28, Jack's instruction): split of the brute forced queries by cause
+Reported per set: queries dropped by the session limit (1000 sessions in one round) and queries still active after the round 15 cap, with the time of the brute force phase. If more than 0.1 percent of a set is brute forced the run is still finished and recorded, and a fix is proposed.
+- K9 with the automatic radius the round cap share is 0 to 3 queries on every set (the radius rule starts near the 16th neighbour distance); the session limit share is the rest: Porto 5 to 40, Glove 3D 50 to 150, Gowalla 150 to 600, uniform 0.
+- K10 no set exceeds 0.1 percent brute forced (1,000 to 1,300 queries).

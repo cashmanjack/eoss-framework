@@ -228,9 +228,9 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             lap(PH_HOST);
         }
         lap(PH_HOST);
-        size_t brute_n = 0;
+        size_t brute_n = 0, brute_sess = 0, brute_round = 0;
         if (do_brute && !dry && !first) {   // every query the rounds did not finish (dropped as unfinished, or still active after the last round), exactly, by brute force
-            std::vector<int> left(lost); left.insert(left.end(), active.begin(), active.end()); brute_n = left.size();
+            std::vector<int> left(lost); left.insert(left.end(), active.begin(), active.end()); brute_n = left.size(); brute_sess = lost.size(); brute_round = active.size();
             if (brute_n) { CK(cudaMemcpy(dleft, left.data(), brute_n * 4, cudaMemcpyHostToDevice)); e2e_brute<<<(unsigned)brute_n, 256>>>(dP, npts, dqs, dleft, dres, 0); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
             active.clear(); lost.clear(); lap(PH_BRUTE);
         }
@@ -238,7 +238,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         if (!dry) CK(cudaMemcpy(res.data(), dres, (size_t)nq * 128, cudaMemcpyDeviceToHost));
         lap(PH_DOWN);
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tstart).count();
-        fprintf(jf, "%s\n  {\"brute\": %zu, \"auto_r\": %.9g, \"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", brute_n, auto_r_used, std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
+        fprintf(jf, "%s\n  {\"brute\": %zu, \"brute_session\": %zu, \"brute_round\": %zu, \"auto_r\": %.9g, \"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", brute_n, brute_sess, brute_round, auto_r_used, std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
         for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
         fprintf(jf, ", \"bb_aabb\": %.6f, \"bb_mem\": %.6f, \"bb_accel\": %.6f, \"bb_free\": %.6f, \"straddles\": %d", bb[0], bb[1], bb[2], bb[3], straddles);
         fprintf(jf, ", \"reorder\": \"%s\", \"reorder_ms_total\": %.6f, \"reorders\": %d, \"st_offered\": %llu, \"st_sessions\": %llu", g_reorder.c_str(), g_reorder_ms, g_reorder_count, st_off, st_ses);
