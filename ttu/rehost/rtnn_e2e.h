@@ -49,14 +49,41 @@ __global__ void e2e_image(const float4 *q, const int *act, E2eSel sel, unsigned 
     L[0] = __float_as_uint(p.z); L[1] = __float_as_uint(p.x); L[2] = __float_as_uint(p.y); L[10] = 0; L[11] = 0;
 }
 
+// Exact 16 nearest by brute force, one block of 256 threads per query (3b, 2026-12-28): the queries qid[0..] against all points; the list (16 ids, 16 squared distances ascending, the query's own point included
+// as everywhere) goes to res[(idx_mode ? qi : qid[qi]) * 32]. Used for the sample of the automatic start radius and for every query the rounds left over.
+__global__ void __launch_bounds__(256) e2e_brute(const float4 *pts, int npts, const float4 *qs, const int *qid, unsigned *res, int idx_mode)
+{
+    const int qi = blockIdx.x, t = threadIdx.x; const float4 q = qs[qid[qi]];
+    float bd[16]; unsigned bi[16];
+    for (int k = 0; k < 16; ++k) { bd[k] = FLT_MAX; bi[k] = 0xffffffffu; }
+    for (int j = t; j < npts; j += 256) {
+        const float4 p = pts[j]; const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z; const float d2 = fmaf(dz, dz, fmaf(dy, dy, dx * dx));
+        if (d2 < bd[15]) { int k = 15; while (k > 0 && bd[k - 1] > d2) { bd[k] = bd[k - 1]; bi[k] = bi[k - 1]; --k; } bd[k] = d2; bi[k] = (unsigned)j; }
+    }
+    __shared__ float sd[256 * 16]; __shared__ unsigned sid[256 * 16]; __shared__ float wv[8]; __shared__ int wi[8];
+    for (int k = 0; k < 16; ++k) { sd[t * 16 + k] = bd[k]; sid[t * 16 + k] = bi[k]; }
+    __syncthreads();
+    int h = 0; unsigned *o = res + (size_t)(idx_mode ? qi : qid[qi]) * 32;
+    for (int out = 0; out < 16; ++out) {
+        float v = h < 16 ? sd[t * 16 + h] : FLT_MAX; int idx = t;
+        for (int m = 16; m; m >>= 1) { const float ov = __shfl_xor_sync(0xffffffffu, v, m); const int oi = __shfl_xor_sync(0xffffffffu, idx, m); if (ov < v || (ov == v && oi < idx)) { v = ov; idx = oi; } }
+        if ((t & 31) == 0) { wv[t >> 5] = v; wi[t >> 5] = idx; }
+        __syncthreads();
+        float bv = wv[0]; int bidx = wi[0];
+        for (int w = 1; w < 8; ++w) if (wv[w] < bv || (wv[w] == bv && wi[w] < bidx)) { bv = wv[w]; bidx = wi[w]; }
+        if (t == bidx) { o[out] = sid[t * 16 + h]; o[16 + out] = __float_as_uint(bv); ++h; }
+        __syncthreads();
+    }
+}
+
 // Host to device copy in pieces of at most 64 KB. On triton (driver 580.196.11) the first larger copy after a tree build waited about 0.9 ms, whatever its size (2026-12-05).
 static void copy64(void *dst, const void *src, size_t bytes)
 {
     for (size_t o = 0; o < bytes; o += 65536) CK(cudaMemcpy((char *)dst + o, (const char *)src + o, std::min<size_t>(65536, bytes - o), cudaMemcpyHostToDevice));
 }
 
-enum { PH_BUILD, PH_CAPTURE, PH_TABLE, PH_PREP, PH_LAUNCH, PH_DOWN, PH_HOST, PH_N };
-static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_table", "prep_upload", "search_launch", "download", "host"};
+enum { PH_BUILD, PH_CAPTURE, PH_TABLE, PH_PREP, PH_LAUNCH, PH_DOWN, PH_HOST, PH_AUTO, PH_BRUTE, PH_N };
+static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_table", "prep_upload", "search_launch", "download", "host", "auto_radius", "brute_force"};
 
 static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShaderBindingTable &sbt, const std::vector<float4> &P, std::vector<float4> Q, float r0,
                    const unsigned *words, bool dir_x, int reps, bool dry, bool first, const char *lists, const char *json, bool build_only = false)
@@ -79,7 +106,9 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
     std::vector<float4> q1(1, make_float4(10.f, 10.f, 10.f, 0.f)); std::vector<int> active, next;   // the address ray starts outside the data: it is offered nothing
     const unsigned start_flags = 0x2484000u;
     FILE *jf = fopen(json, "w"); fprintf(jf, "{\n \"e2e_reps\": %d, \"dry\": %d, \"first\": %d, \"pts\": %d, \"queries\": %d, \"r0\": %.9g,\n \"reps\": [", reps, (int)dry, (int)first, npts, nq, r0);
-    size_t unfinished = 0; const bool tolerate_unf = getenv("E2E_TOLERATE") != nullptr;
+    const char *auto_env = getenv("E2E_AUTO_R"); const bool do_brute = getenv("E2E_BRUTE") != nullptr;   // E2E_AUTO_R=D: start radius = median 16th neighbour distance of 512 sampled queries / D, E2E_BRUTE=1: every left over query by brute force
+    size_t unfinished = 0; const bool tolerate_unf = getenv("E2E_TOLERATE") != nullptr || do_brute;
+    int *dleft = nullptr, *dsamp = nullptr; unsigned *dsres = nullptr; CK(cudaMalloc((void **)&dleft, (size_t)nq * 4)); CK(cudaMalloc((void **)&dsamp, 512 * 4)); CK(cudaMalloc((void **)&dsres, 512 * 32 * 4));
     CUdeviceptr tmp = 0; size_t tmp_bytes = 0, gas_bytes = 0; std::vector<CUdeviceptr> slots;   // the tree buffers
     for (int rep = 0; rep < reps; ++rep) {
         double ph[PH_N] = {0}; std::string rounds_js;
@@ -94,7 +123,15 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
         active.resize(nq); for (int i = 0; i < nq; ++i) active[i] = i;
         CK(cudaMemset(dres, 0xff, (size_t)nq * 128));   // no list survives from the search before
         copy64(dqs, Q.data(), (size_t)nq * 16); lap(PH_PREP);   // the queries, once per search
-        float r = r0; int rd = 0;
+        float r = r0; int rd = 0; double auto_r_used = 0; std::vector<int> lost;
+        if (auto_env && !dry && !first) {   // automatic start radius, counted in the total
+            const int S = std::min(512, nq); std::vector<int> sidx(S); for (int i = 0; i < S; ++i) sidx[i] = (int)((long long)i * nq / S);
+            CK(cudaMemcpy(dsamp, sidx.data(), S * 4, cudaMemcpyHostToDevice));
+            e2e_brute<<<S, 256>>>(dP, npts, dqs, dsamp, dsres, 1); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
+            std::vector<unsigned> sr((size_t)S * 32); CK(cudaMemcpy(sr.data(), dsres, sr.size() * 4, cudaMemcpyDeviceToHost));
+            std::vector<float> d16(S); for (int i = 0; i < S; ++i) { unsigned u_ = sr[(size_t)i * 32 + 31]; float f_; memcpy(&f_, &u_, 4); d16[i] = sqrtf(f_); }
+            std::nth_element(d16.begin(), d16.begin() + S / 2, d16.end()); r = d16[S / 2] / (float)atof(auto_env); if (!(r > 1e-9f)) r = 1e-6f; auto_r_used = r; lap(PH_AUTO);
+        }
         while (!active.empty() && rd < ((dry || first) ? (dry ? 2 : 1) : 15)) {
             ++rd; const int na = (int)active.size(); const unsigned blocks = (na + LANES - 1) / LANES, TOTAL = blocks * LANES;
             lap(PH_HOST);
@@ -182,7 +219,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             for (int i = 0; i < na; ++i) {
                 const bool unf = !dry && (stat[i] & 2u);
                 if (unf) ++unfinished;
-                if (unf && tolerate_unf) continue;   // E2E_TOLERATE=1 (Knn_4): an unfinished query is counted as a failure and dropped, the search goes on without it
+                if (unf && tolerate_unf) { lost.push_back(active[i]); continue; }   // E2E_TOLERATE=1 (Knn_6): an unfinished query is counted as a failure and dropped, the search goes on without it
                 if (dry || !(stat[i] & 1u)) next.push_back(active[i]);
             }
             char js[96]; snprintf(js, sizeof js, "%s[%d, %.9g, %d, %zu]", rd > 1 ? ", " : "", rd, r, na, next.size()); rounds_js += js;
@@ -191,11 +228,17 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             lap(PH_HOST);
         }
         lap(PH_HOST);
+        size_t brute_n = 0;
+        if (do_brute && !dry && !first) {   // every query the rounds did not finish (dropped as unfinished, or still active after the last round), exactly, by brute force
+            std::vector<int> left(lost); left.insert(left.end(), active.begin(), active.end()); brute_n = left.size();
+            if (brute_n) { CK(cudaMemcpy(dleft, left.data(), brute_n * 4, cudaMemcpyHostToDevice)); e2e_brute<<<(unsigned)brute_n, 256>>>(dP, npts, dqs, dleft, dres, 0); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); }
+            active.clear(); lost.clear(); lap(PH_BRUTE);
+        }
         printf("BB rep %d aabb %.6f mem %.6f accel %.6f free %.6f straddles %d\n", rep, bb[0], bb[1], bb[2], bb[3], straddles);
         if (!dry) CK(cudaMemcpy(res.data(), dres, (size_t)nq * 128, cudaMemcpyDeviceToHost));
         lap(PH_DOWN);
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tstart).count();
-        fprintf(jf, "%s\n  {\"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
+        fprintf(jf, "%s\n  {\"brute\": %zu, \"auto_r\": %.9g, \"t0\": %.6f, \"t1\": %.6f, \"total\": %.6f, \"left_active\": %zu", rep ? "," : "", brute_n, auto_r_used, std::chrono::duration<double>(tstart.time_since_epoch()).count(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), total, (dry || first) ? (size_t)0 : active.size());
         for (int k = 0; k < PH_N; ++k) fprintf(jf, ", \"%s\": %.6f", PH_NAME[k], ph[k]);
         fprintf(jf, ", \"bb_aabb\": %.6f, \"bb_mem\": %.6f, \"bb_accel\": %.6f, \"bb_free\": %.6f, \"straddles\": %d", bb[0], bb[1], bb[2], bb[3], straddles);
         fprintf(jf, ", \"reorder\": \"%s\", \"reorder_ms_total\": %.6f, \"reorders\": %d, \"st_offered\": %llu, \"st_sessions\": %llu", g_reorder.c_str(), g_reorder_ms, g_reorder_count, st_off, st_ses);
