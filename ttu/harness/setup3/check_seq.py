@@ -37,9 +37,11 @@ def _setf(b, hi_bit, lo_bit, v):
     return ((w & ~m) | ((v << lo_bit) & m)).to_bytes(16, 'little')
 
 
-def variant_edits(name, body):
+def variant_edits(name, body, twin=None):
     """The ONLY changes a hashed edit variant may have against its checked base build: {instruction index: new 16 bytes}."""
     ix = lambda op: [i for i, b in enumerate(body) if low12(b) == op]
+    tw = twin if twin is not None else body   # stage 0 twin variants (2026-12-28): a stage 0 build has no TTU group, so the edit is derived from its stage 1 twin (same layout outside the group) and applied at the same index
+    ixt = lambda op: [i for i, b in enumerate(tw) if low12(b) == op]
     cc = ix(0x3d5); e = {}
     if name == 'F0_fuse0': assert len(cc) == 1; e[cc[0]] = _setf(body[ix(0x9d4)[0]], 44, 40, 0)          # TTUMACROFUSE with count 0 in place of the TTUCCTL
     elif name in ('P1', 'P2', 'P3'): assert len(cc) == 1; e[cc[0]] = _setf(body[cc[0]], 103, 102, int(name[1]))   # pm_pred
@@ -58,11 +60,12 @@ def variant_edits(name, body):
         for i in ix(0x3d0): e[i] = _setf(body[i], 72, 72, 0)
     elif name.startswith('W_'):   # word variation (Jack 2026-11-24): MOV32I of one constant into one source register of one ray store, in the last NOP before the first TTUOPEN
         _, so, k = name.split('_'); off = {'c0': 0xc0, 'd0': 0xd0, '40': 0x40, '50': 0x50}[so]; k = int(k)
-        st = [i for i in ix(0x3d1) if (int.from_bytes(body[i], 'little') >> 40) & 0xffff == off]; assert len(st) == 1
-        w = int.from_bytes(body[st[0]], 'little'); rc, rb = (w >> 64) & 0xff, (w >> 32) & 0xff; reg = [rc, rc + 1, rb, rb + 1][k]
+        st = [i for i in ixt(0x3d1) if (int.from_bytes(tw[i], 'little') >> 40) & 0xffff == off]; assert len(st) == 1
+        w = int.from_bytes(tw[st[0]], 'little'); rc, rb = (w >> 64) & 0xff, (w >> 32) & 0xff; reg = [rc, rc + 1, rb, rb + 1][k]
         const = {'c0': (0x3dcccccd, 0x3dcccccd, 0xc0000000, 0x3fc00000), '40': (0x3dcccccd, 0x3dcccccd, 0xc0000000, 0x3fc00000),
                  'd0': (0x3dcccccd, 0x3dcccccd, 0x40000000, 0x3f000000), '50': (0x3dcccccd, 0x3dcccccd, 0x40000000, 0x3f000000)}[so][k]   # 0.1 0.1 -2.0 1.5 / 0.1 0.1 2.0 0.5
-        nop = [i for i in ix(0x918) if i < ix(0x3d0)[0]][-1]; tmpl = body[ix(0x802)[0]]
+        nop = [i for i in ixt(0x918) if i < ixt(0x3d0)[0]][-1]; tmpl = tw[ixt(0x802)[0]]
+        assert twin is None or (body[nop] == tw[nop] and len(body) == len(tw))
         e[nop] = _setf(_setf(_setf(_setf(tmpl, 23, 16, reg), 63, 32, const), 109, 105, 15), 75, 72, 15)   # MOV32I Rreg, const; control = stall 15, no yield (as the NOP it replaces)
     else: raise KeyError(name)
     return e
@@ -75,7 +78,12 @@ def check_edit_variant(path, ent, sha):
     pv, pb = BinaryPatcher(path), BinaryPatcher(base); mv, mb = json.load(open(path + '.layout.json')), json.load(open(base + '.layout.json'))
     sv = [s for s in pv.sections if s[2] == mv['section']][0]; sb = [s for s in pb.sections if s[2] == mb['section']][0]
     iv = list(elf.iter_instructions(pv.data, sv)); ib = list(elf.iter_instructions(pb.data, sb))
-    bodyb = [b for _, b in ib]; exp = variant_edits(ent['name'], bodyb)
+    bodyb = [b for _, b in ib]; twb = None
+    if ent.get('twin_file'):   # stage 0 twin of a stage 1 variant: the edit is the stage 1 variant's edit (derived from the stage 1 BASE twin, which must be the recorded one and pass check_seq)
+        td = open(ent['twin_file'], 'rb').read(); ok_t = hashlib.sha256(td).hexdigest() == ent['twin_sha'] and check(ent['twin_file'])
+        res.append(('the stage 1 twin base is the recorded one and passes check_seq', ok_t, ent['twin_file']))
+        pt = BinaryPatcher(ent['twin_file']); st_ = [s for s in pt.sections if s[2] == json.load(open(ent['twin_file'] + '.layout.json'))['section']][0]; twb = [b for _, b in elf.iter_instructions(pt.data, st_)]
+    exp = variant_edits(ent['name'], bodyb, twb)
     diff = {i for i in range(len(ib)) if iv[i][1] != ib[i][1]} if len(iv) == len(ib) else None
     res.append(('every edited instruction decodes with 0 failed checks', all(Decoder(ISASpec.load(sm=89)).decode(0, iv[i][1]).n_failed == 0 for i in exp), sorted(exp)))
     res.append(('same instruction count and layout as the base', len(iv) == len(ib) and mv['section'] == mb['section'] and sv[:2] == sb[:2], (len(iv), len(ib))))
