@@ -14,15 +14,18 @@ def load_mod(name, path):
 
 k3 = load_mod('k3', os.path.join(HERE, '..', 'Knn_3', 'run.py'))
 K1, A, O = k3.K1, k3.A, k3.O
-TOP = '/dev/shm/knn4'; RAW = '/local/scratch/a/cashman3/raw/knn4'
+K = int(os.environ.get('KNN_K', '16'))   # 3c (2026-12-30): K 1 to 16 (the heap of the build holds 16); raw files of another K go to their own directory
+assert 1 <= K <= 16
+TOP = '/dev/shm/knn4'; RAW = '/local/scratch/a/cashman3/raw/knn4' + ('' if K == 16 else '/k%d' % K)
 for m in (K1, A, O, k3): m.TOP = TOP; m.RAW = RAW
+k3.K = K
 PW = '/local/scratch/a/cashman3/thirdparty/pw'
 PREP = os.path.expanduser('~/eoss/notes/q40/fair_prep_20261117T231026.json')   # start radii (private notes, raw coordinates)
-FILES = {'porto1m': ('porto1m', 'porto1m.csv'), 'gowalla': ('arkR_gowalla', 'arkR_gowalla.txt'), 'glove3d': ('arkR_glove3d', 'arkR_glove3d.txt'), 'uniform1m': ('uni1m', 'uni1m.csv')}
-ORDER = ['uniform1m', 'porto1m', 'glove3d', 'gowalla']
+FILES = {'porto1m': ('porto1m', 'porto1m.csv'), 'gowalla': ('arkR_gowalla', 'arkR_gowalla.txt'), 'glove3d': ('arkR_glove3d', 'arkR_glove3d.txt'), 'uniform1m': ('uni1m', 'uni1m.csv'),
+         'road3d': ('3droad', '3droad.csv'), 'bunny': ('bunny', 'bunny.csv'), 'dragon': ('dragon', 'dragon.csv'), 'manuscript': ('arkR_manuscript', 'arkR_manuscript.txt')}
+ORDER = ['uniform1m', 'porto1m', 'glove3d', 'gowalla', 'road3d', 'bunny', 'dragon', 'manuscript']   # the first four are F750's, the rest are added for 3c (eight CLOVER datasets)
 FACTORS = {'f16': 1 / 16, 'f8': 1 / 8, 'f4': 1 / 4, 'f2': 1 / 2, 'f1': 1.0}   # start radius = factor x median 16th neighbour distance (f4 is the old _t)
 ORDER_T = [n + '_' + k for n in ORDER for k in FACTORS if k != 'f4'] + [n + '_t' for n in ORDER]   # same points, start radius = median 16th neighbour distance of 3,000 sampled queries / 4 (ours tuned)
-K = 16
 os.makedirs(RAW, exist_ok=True); os.makedirs(TOP, exist_ok=True)
 
 
@@ -112,8 +115,9 @@ def ours(name, reps=11, mode='plain'):
     lf = '%s/lists_ours_%s_%s.bin' % (RAW, n, O.stamp())
     envx = {'E2E_BRUTE': '1'} if mode in ('brute', 'auto') else {}
     if mode == 'auto': envx['E2E_AUTO_R'] = '4'
+    if K != 16: envx['E2E_K'] = str(K)
     j = invoke_tolerant(k3.bdir(64, '_s1'), 'knn6_%s_%s' % (n, mode), ['--mode', 'real', '--stats-only'] + k3.hopts(64) + k3.e2e_args(n, reps, ['--e2e-lists', lf]), envx)
-    a = k3.lists_of(lf); ids, d = a[:, :16].copy(), a[:, 16:].copy().view(np.float32)
+    a = k3.lists_of(lf); ids, d = a[:, :K].copy(), a[:, 16:16 + K].copy().view(np.float32)
     w = k3.wrong(base_of(n), ids, d); left = max(x['left_active'] for x in j['reps'])
     rows = j['reps'][1:]; med = lambda f: st.median(f(x) for x in rows)
     dev = lambda x: x['tree_build'] + x['extra_optix_launch'] + x['point_table'] + x['search_launch'] + x.get('auto_radius', 0) + x.get('brute_force', 0)
@@ -162,7 +166,7 @@ def hubs_check(name):
     s = np.sort(ii.astype(np.int64), 1); ok &= (s[:, 1:] != s[:, :-1]).all(1)
     x = P[ii].astype(np.float64) - Q[:, None, :]; dd = np.sort((x ** 2).sum(2), 1)
     ok &= (np.abs(dd - td2) <= 1e-5 * td2 + 1e-15).all(1)
-    print('hubs %s: %d of %d queries not the exact 16 nearest' % (n, int((~ok).sum()), len(ok)), flush=True)
+    print('hubs %s K %d: %d of %d queries not the exact K nearest' % (n, K, int((~ok).sum()), len(ok)), flush=True)
 
 
 def repeat3(name, mode):
@@ -182,9 +186,9 @@ def energy_ours(name):
     use_sets(); n = name; warm_bin(); k3.warm(); idle = sampler.idle(4.0)
     lf = '%s/lists_energy_%s_%s.bin' % (RAW, n, O.stamp())
     with sampler.Sampler() as S:
-        j = invoke_tolerant(k3.bdir(64, '_s1'), 'knn6e_%s' % n, ['--mode', 'real', '--stats-only'] + k3.hopts(64) + k3.e2e_args(n, 110, ['--e2e-lists', lf]), {'E2E_BRUTE': '1', 'E2E_AUTO_R': '4'})
+        j = invoke_tolerant(k3.bdir(64, '_s1'), 'knn6e_%s' % n, ['--mode', 'real', '--stats-only'] + k3.hopts(64) + k3.e2e_args(n, 110, ['--e2e-lists', lf]), dict({'E2E_BRUTE': '1', 'E2E_AUTO_R': '4'}, **({'E2E_K': str(K)} if K != 16 else {})))
     reps = j['reps'][1:]; t0, t1 = reps[0]['t0'], reps[-1]['t1']; e = S.energy(t0, t1) / 1000
-    a = k3.lists_of(lf); w = k3.wrong(base_of(n), a[:, :16].copy(), a[:, 16:].copy().view(np.float32))
+    a = k3.lists_of(lf); w = k3.wrong(base_of(n), a[:, :K].copy(), a[:, 16:16 + K].copy().view(np.float32))
     N = k3.SETS[n]['q']; r = dict(input=n, who='ours', searches=len(reps), window_s=t1 - t0, W=e / (t1 - t0), idle_W=idle, J=e, gross_uJ_per_query=e * 1e6 / (len(reps) * N), net_uJ_per_query=(e - idle * (t1 - t0)) * 1e6 / (len(reps) * N), wrong=w)
     json.dump(r, open('%s/energy_ours_%s_%s.json' % (RAW, n, O.stamp()), 'x')); print(json.dumps(r), flush=True)
 

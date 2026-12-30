@@ -88,7 +88,8 @@ static const char *PH_NAME[PH_N] = {"tree_build", "extra_optix_launch", "point_t
 static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShaderBindingTable &sbt, const std::vector<float4> &P, std::vector<float4> Q, float r0,
                    const unsigned *words, bool dir_x, int reps, bool dry, bool first, const char *lists, const char *json, bool build_only = false)
 {
-    const int K = 16, LANES = 128, OW = 68, npts = (int)P.size();
+    const int K = getenv("E2E_K") ? atoi(getenv("E2E_K")) : 16, LANES = 128, OW = 68, npts = (int)P.size();   // E2E_K (1 to 16, off by default = 16): the stop rule and the automatic radius use the K th neighbour; the heap stays 16 entries (4 candidates per round are not changed)
+    if (K < 1 || K > 16) { fprintf(stderr, "E2E_K must be 1 to 16 (the heap of this build holds 16)\n"); return 2; }
     if (first) { Q.resize(std::min<size_t>(Q.size(), LANES)); reps = 1; }
     const int nq = (int)Q.size(); const size_t maxT = (size_t)((nq + LANES - 1) / LANES) * LANES;
     // ---- fixed buffers ----
@@ -129,7 +130,7 @@ static int run_e2e(OptixDeviceContext ctx, OptixPipeline pipe, const OptixShader
             CK(cudaMemcpy(dsamp, sidx.data(), S * 4, cudaMemcpyHostToDevice));
             e2e_brute<<<S, 256>>>(dP, npts, dqs, dsamp, dsres, 1); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
             std::vector<unsigned> sr((size_t)S * 32); CK(cudaMemcpy(sr.data(), dsres, sr.size() * 4, cudaMemcpyDeviceToHost));
-            std::vector<float> d16(S); for (int i = 0; i < S; ++i) { unsigned u_ = sr[(size_t)i * 32 + 31]; float f_; memcpy(&f_, &u_, 4); d16[i] = sqrtf(f_); }
+            std::vector<float> d16(S); for (int i = 0; i < S; ++i) { unsigned u_ = sr[(size_t)i * 32 + 16 + K - 1]; float f_; memcpy(&f_, &u_, 4); d16[i] = sqrtf(f_); }
             std::nth_element(d16.begin(), d16.begin() + S / 2, d16.end()); r = d16[S / 2] / (float)atof(auto_env); if (!(r > 1e-9f)) r = 1e-6f; auto_r_used = r; lap(PH_AUTO);
         }
         while (!active.empty() && rd < ((dry || first) ? (dry ? 2 : 1) : 15)) {
