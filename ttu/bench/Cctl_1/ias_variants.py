@@ -30,4 +30,16 @@ def build():
             j['edits'][sha] = ent
             print('%-9s stage %d instructions edited %s sha %s' % (n, stage, sorted(ee), sha[:8]))
     json.dump(j, open(PJ, 'w'), indent=1)
-if __name__ == '__main__': build()
+if __name__ == '__main__' and sys.argv[1:] == ['build']: build()
+def build_ch1():
+    """Task 1 part B (Jack 2026-12-30): the short IAS group CH1 = the IAS group without the three stores predicated off on our ray path. Stage 1 file only; its stage 0 twin is the unchanged base ias_s0 (the group slots are NOPs in both)."""
+    j = json.load(open(PJ)); j.setdefault('edits', {}); b1 = D + '/ias_s1'; ins1, body1 = body_of(b1); bd = open(b1, 'rb').read(); out = bytearray(bd)
+    e = cs.variant_edits('CH1', body1); assert e, 'CH1'
+    for i, nb in e.items(): out[ins1[i][0]:ins1[i][0] + 16] = nb
+    fn = D + '/ias_CH1_s1'
+    with open(fn, 'wb') as f: f.write(out)
+    os.chmod(fn, 0o755); shutil.copy(b1 + '.layout.json', fn + '.layout.json')
+    if os.path.exists(fn + '.checked'): os.remove(fn + '.checked')
+    sha = hashlib.sha256(bytes(out)).hexdigest(); j['edits'][sha] = {'name': 'CH1', 'base_file': b1, 'base_sha': hashlib.sha256(bd).hexdigest()}
+    json.dump(j, open(PJ, 'w'), indent=1); print('CH1 instructions edited', sorted(e), 'sha', sha[:8])
+if len(sys.argv) > 1 and sys.argv[1] == 'ch1': build_ch1()

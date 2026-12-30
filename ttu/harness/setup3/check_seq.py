@@ -58,6 +58,14 @@ def variant_edits(name, body, twin=None):
         for i in ix(0x3d0): e[i] = _setf(body[i], 72, 72, 0)                                             # TTUOPEN without DUAL
     elif name == 'D2':   # Jack 2026-12-06: the one non DUAL dualgo build, by its exact sha256 only (private json): TTUOPEN without DUAL in the checked --dualgo stage 1 build
         for i in ix(0x3d0): e[i] = _setf(body[i], 72, 72, 0)
+    elif name == 'CH1':   # Jack 2026-12-30: the IAS group without the three stores that are predicated off on our ray path (0x100, 0x180, 0x190): fuse count 15 to 12, the later group slots move up, three NOPs at the end; every load and the CLOSE stay (same offsets, same order)
+        from eoss.enc import control as _ctrl
+        g = ix(0x3d0); assert len(g) == 1; g = g[0]; grp = list(body[g:g + 17]); assert len(grp) == 17 and [low12(b) for b in grp] == [0x3d0, 0x9d4] + [0x3d1] * 8 + [0x3d3] + [0x3d2] * 6
+        off = lambda b: (int.from_bytes(b, 'little') >> 40) & 0xffff
+        drop = [k for k in range(2, 10) if off(grp[k]) in (0x100, 0x180, 0x190)]; assert len(drop) == 3 and drop == [6, 7, 8], drop
+        new = [grp[0], _setf(grp[1], 44, 40, 12)] + [b for k, b in enumerate(grp) if k >= 2 and k not in drop] + [_ctrl.NOP_BYTES] * 3; assert len(new) == 17
+        for k in range(17):
+            if new[k] != grp[k]: e[g + k] = new[k]
     elif name.startswith('W_'):   # word variation (Jack 2026-11-24): MOV32I of one constant into one source register of one ray store, in the last NOP before the first TTUOPEN
         _, so, k = name.split('_'); off = {'c0': 0xc0, 'd0': 0xd0, '40': 0x40, '50': 0x50}[so]; k = int(k)
         st = [i for i in ixt(0x3d1) if (int.from_bytes(tw[i], 'little') >> 40) & 0xffff == off]; assert len(st) == 1
@@ -85,6 +93,14 @@ def check_edit_variant(path, ent, sha):
         pt = BinaryPatcher(ent['twin_file']); st_ = [s for s in pt.sections if s[2] == json.load(open(ent['twin_file'] + '.layout.json'))['section']][0]; twb = [b for _, b in elf.iter_instructions(pt.data, st_)]
     exp = variant_edits(ent['name'], bodyb, twb)
     diff = {i for i in range(len(ib)) if iv[i][1] != ib[i][1]} if len(iv) == len(ib) else None
+    if ent['name'] == 'CH1':   # the edited group itself, read from the variant file: shape and the A rules that matter for a session (the base passes the full check_seq above)
+        W = lambda b: int.from_bytes(b, 'little'); lo = lambda b: W(b) & 0xfff; gi = [i for i, b in enumerate(iv) if lo(b[1]) == 0x3d0]; g = gi[0] if len(gi) == 1 else -1
+        seq = [b for _, b in iv[g:g + 17]] if g >= 0 else []
+        shape = len(seq) == 17 and [lo(b) for b in seq[:14]] == [0x3d0, 0x9d4] + [0x3d1] * 5 + [0x3d3] + [0x3d2] * 6 and all(lo(b) == 0x918 for b in seq[14:])
+        okg = shape and ((W(seq[1]) >> 40) & 0x1f) == 12 and [(W(b) >> 40) & 0xffff for b in seq[2:7]] == [0, 0x40, 0x50, 0x80, 0x200] and [(W(b) >> 40) & 0xffff for b in seq[8:14]] == [0x300, 0x310, 0x320, 0x380, 0x3c0, 0x3d0]
+        okg = okg and [i for i in range(8, 14) if (W(seq[i]) >> 74) & 1] == [13] and ((W(seq[13]) >> 12) & 7, (W(seq[13]) >> 15) & 1) == (7, 0) and not any((W(b) >> 72) & 1 for b in seq[1:]) and (W(seq[0]) >> 72) & 1
+        okg = okg and not any(lo(b) in (0x3d0, 0x3d1, 0x3d2, 0x3d3, 0x3d4, 0x3d5, 0x9d4) for _, b in iv[g + 14:] if True) if g >= 0 else False
+        res.append(('CH1 group: OPEN.DUAL, FUSE 12 = the 12 TTU slots that follow, 5 ST (0, 0x40, 0x50, 0x80, 0x200), GO, 6 LD in the base order, CLOSE on the last LD unpredicated, bit 72 only on OPEN, 3 NOPs, no TTU after', bool(okg), g))
     res.append(('every edited instruction decodes with 0 failed checks', all(Decoder(ISASpec.load(sm=89)).decode(0, iv[i][1]).n_failed == 0 for i in exp), sorted(exp)))
     res.append(('same instruction count and layout as the base', len(iv) == len(ib) and mv['section'] == mb['section'] and sv[:2] == sb[:2], (len(iv), len(ib))))
     res.append(('instructions that differ from the base are exactly the approved edit', diff is not None and bool(exp) and diff == set(exp) and all(bytes(iv[i][1]) == exp[i] for i in exp), (sorted(diff) if diff is not None else None, sorted(exp))))
