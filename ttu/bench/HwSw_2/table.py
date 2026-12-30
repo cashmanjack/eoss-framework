@@ -1,7 +1,7 @@
 """Tables of the HwSw_2 run from /dev/shm/hwsw2/raw (latest row per config). /usr/bin/python3 table.py"""
 import glob, json, os, sys
 R = '/dev/shm/hwsw2/raw'
-WLS = [('u262', 'uniform 262,144 points, 262,144 queries'), ('u1m', 'uniform 1M points, 262,144 queries'), ('porto', 'Porto 1M points, 65,536 queries')]
+WLS = [('u100k', 'uniform 100,000 points, 262,144 queries'), ('u262', 'uniform 262,144 points, 262,144 queries'), ('u1m', 'uniform 1M points, 262,144 queries'), ('u4m', 'uniform 4M points, 262,144 queries'), ('u16m', 'uniform 16M points, 262,144 queries'), ('porto', 'Porto 1M points, 65,536 queries')]
 def rows(w, side):
     d = {}
     for f in sorted(glob.glob('%s/row_%s_%s_*.json' % (R, w, side))): r = json.load(open(f)); d[r['cfg']] = r
