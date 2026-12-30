@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import variants2
 sys.path.insert(0, os.path.join(v.ROOT, 'ttu', 'config')); import stagegate
 D = '/dev/shm/t9i'; v.D = D; WRAP = os.path.join(v.S3, 'run.py'); SCENES = ('tri1', 'par:1024:s')
 f32 = lambda u: struct.unpack('<f', struct.pack('<I', u))[0]
-def path(name, stage): return '%s/ias_s%d' % (D, stage) if name == 'base' else '%s/ias_%s_s%d' % (D, name, stage)
+def path(name, stage): return '%s/ias_s%d' % (D, stage) if name == 'base' or (name == 'CH1' and stage == 0) else '%s/ias_%s_s%d' % (D, name, stage)
 def args(scene, out, rep=1): return ['hit', 'zero', out, '--ias', '--scene', scene, '--warps', '1', '--blocks', '1', '--sms', '0,0', '--repeat', str(rep)]
 def gate(names):
     os.makedirs(D + '/out', exist_ok=True)
@@ -53,6 +53,20 @@ def go(outd, names):
             if not ok: res[n] = r; json.dump(res, open(fn, 'x')); sys.exit('STOP: health check failed after %s. Tell Jack immediately.' % n)
         res[n] = r
     json.dump(res, open(fn, 'x')); print('raw', fn)
+def thr(outd, blocks_list, warps=8, rep=30, rounds=5):
+    """Launch time of many warps, one session each (the IAS build has no loop mode): full group (base) and CH1 alternately, hit ray (tri1), launch ms per launch (median of rep launches), per block count."""
+    os.makedirs(outd, exist_ok=True); fn = '%s/ias_thr_%s.json' % (outd, time.strftime('%Y%m%dT%H%M%S')); res = {}
+    for B in blocks_list:
+        for rd in range(rounds):
+            for n in (('base', 'CH1') if rd % 2 == 0 else ('CH1', 'base')):
+                jo = '%s/out/thr_%d.json' % (D, time.time_ns()); v.preflight('thr')
+                cmd = ['timeout', '-k', '2', '30', v.VENV, WRAP, path(n, 1), 'hit', 'zero', jo, '--ias', '--scene', 'tri1', '--warps', str(warps), '--blocks', str(B), '--repeat', str(rep)]
+                pr = subprocess.run(cmd, capture_output=True, text=True, env=v.ENV)
+                if pr.returncode or 'ttu_one: no error' not in pr.stdout: sys.exit('STOP thr %s %d: %s' % (n, B, (pr.stdout + pr.stderr)[-600:]))
+                j = json.load(open(jo)); os.remove(jo); ms = st.median(l['ms'] for l in j['launches'][1:]); res.setdefault('%d/%s' % (B, n), []).append(ms)
+                print('blocks %d %-5s launch %.4f ms ran %s' % (B, n, ms, sorted({l['ran'] for l in j['launches']})), flush=True)
+    json.dump(res, open(fn, 'x')); print('raw', fn)
 if __name__ == '__main__':
+    if sys.argv[1] == 'thr': thr(sys.argv[2], [int(x) for x in sys.argv[3:]]); sys.exit()
     if sys.argv[1] == 'gate': gate(sys.argv[2:])
     else: go(sys.argv[2], sys.argv[3:])
