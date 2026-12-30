@@ -1,7 +1,7 @@
 """HwSw_2 (predictions: model/predictions_hwsw_2.md, committed first). RT unit kernel (persistent warps, four candidates per lane per iteration) against the software walk (plain and persistent) on the same OptiX tree.
 RTX 6000 Ada GPU 1. Raw files in /dev/shm/hwsw2/raw (timestamped, never overwritten). Every GPU run goes through rtnn_run.py (stage 0 marker, idle GPU, timeout -k 2 30).
     /usr/bin/python3 run.py setup | gate WL | small WL | time WL [SIDE] | energy WL | table      (each step alone, never piped; set -o pipefail)
-WL: u262 (uniform 262,144 points and queries, cap 64), u1m (1M points, 262,144 queries, cap 64), porto (Porto 1M, 65,536 queries, cap 512)."""
+WL: u262 (uniform 262,144 points and queries, cap 64), u100k, u4m, u16m (100,000 / 4M / 16M points, 262,144 queries, cap 64, radius scaled as u1m), u1m (1M points, 262,144 queries, cap 64), porto (Porto 1M, 65,536 queries, cap 512)."""
 import glob, importlib.util, json, os, re, statistics as st, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -20,6 +20,9 @@ SHAPES = [(4, 142), (8, 142), (12, 142), (14, 142), (8, 284), (8, 71), (8, 426),
 WL = {
     'u262': dict(cap=64, total=262144, args=['--pts', '262144', '--r', repr(0.021), '--seed', '12'], full=['--warps', '8', '--blocks', '1024']),
     'u1m': dict(cap=64, total=262144, args=['--pts', '1000000', '--r', repr(float(__import__('numpy').float32(0.021 * (262144.0 / 1000000) ** (1 / 3)))), '--seed', '12'], full=['--warps', '8', '--blocks', '1024']),
+    'u100k': dict(cap=64, total=262144, args=['--pts', '100000', '--r', repr(float(__import__('numpy').float32(0.021 * (262144.0 / 100000) ** (1 / 3)))), '--seed', '12'], full=['--warps', '8', '--blocks', '1024']),
+    'u4m': dict(cap=64, total=262144, args=['--pts', '4000000', '--r', repr(float(__import__('numpy').float32(0.021 * (262144.0 / 4000000) ** (1 / 3)))), '--seed', '12'], full=['--warps', '8', '--blocks', '1024']),
+    'u16m': dict(cap=64, total=262144, args=['--pts', '16000000', '--r', repr(float(__import__('numpy').float32(0.021 * (262144.0 / 16000000) ** (1 / 3)))), '--seed', '12'], full=['--warps', '8', '--blocks', '1024']),
     'porto': dict(cap=512, total=65536, args=['--load-pts', SWH + 'pts_porto.csv', '--load-q', SWH + 'q_porto.csv', '--r', '4.290468041290296e-06'], full=['--warps', '8', '--blocks', '256'])}
 UNIT = ['s', 'q', 'sd', 'qd']   # one candidate per iteration / four per iteration, plain / persistent
 

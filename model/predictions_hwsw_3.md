@@ -1,0 +1,7 @@
+# Predictions: F751 extended to uniform 100k, 4M and 16M points (2026-12-30, before any run)
+RTX 6000 Ada (triton GPU 1), driver 580.196.11. Same method as F751 (ttu/bench/HwSw_2): radius search on the same OptiX tree, 262,144 queries, uniform points, radius scaled as (262,144 / N)^(1/3) x 0.021 so each query has about 10.9 neighbors; unit kernel (one or four candidates per lane, plain or persistent warps, 13 shapes) against the software walk (two stack variants, plain at block 64 and 128, persistent at the same 13 shapes). Same shape grid and same selection on both sides (best of the grid by median of 3 processes of 10 launches). Exact against the CPU lists on every launch; stage gate, one warp hit and miss first. Energy: sustained 6 s windows, output cleared, clear measured.
+- R1 everything exact, no fault, no hang (95 percent). The 16M tree build and the CPU lists take minutes; the 16M run fits in memory (85 percent).
+- R2 best unit time: 100k 0.18 to 0.23 ms, 4M 0.24 to 0.32, 16M 0.28 to 0.45 (the tree no longer fits the 96 MB L2 from 4M on).
+- R3 best software over best unit: 100k 1.4 to 1.8, 4M 1.6 to 2.0, 16M 1.6 to 2.2, rising with N (the unit hides cache misses better than the software walk's dependent loads); the series 262k 1.62, 1M 1.70 continues without a sign change in 80 percent.
+- R4 persistent warps help the unit by 15 to 30 percent at every size and help the software walk at 16M (0 to 10 percent), not at 100k.
+- R5 energy per query, kernel only, software over unit 1.3 to 1.7 at all three sizes.
